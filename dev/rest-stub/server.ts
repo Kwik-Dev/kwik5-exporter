@@ -26,6 +26,9 @@ const HEARTBEAT_EVERY_MS = 300;
 const WATCH_EVERY_MS = 150;
 const FIRE_AND_FORGET_TTL_MS = 10 * 60_000;
 
+/** PROTOCOL.md §3.4: the id is a file name and a URL segment. */
+const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
 // ---------------------------------------------------------------------------
 // args
 // ---------------------------------------------------------------------------
@@ -494,7 +497,7 @@ async function handleVerbs(): Promise<Response> {
 
 async function handleResult(url: URL): Promise<Response> {
   const id = url.pathname.slice("/exporter/result/".length);
-  if (!id) return err("bad_request", "result requires an id");
+  if (!id || !ID_PATTERN.test(id)) return err("bad_request", "result requires a valid id");
   const result = state.results.get(id);
   if (!result) {
     return err("unknown_id", `no stored result for ${id}`, "results are reaped after they are read", 404);
@@ -536,6 +539,9 @@ async function handleEnqueue(req: Request): Promise<Response> {
   }
 
   const id = body.id ? String(body.id) : nextId();
+  if (!ID_PATTERN.test(id)) {
+    return err("bad_request", "id may contain only letters, digits, dot, underscore and hyphen");
+  }
   if (state.issued.has(id)) {
     return err("bad_request", `id ${id} was already issued`, "ids are single-use");
   }

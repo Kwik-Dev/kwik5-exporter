@@ -87,8 +87,16 @@ Both are plugin-side work; neither exists in `src/` today.
 }
 ```
 
-`id` is `cmd-<n>`, zero-padded to 4, assigned by the CLI. Ids are single-use within a
-session: a second file reusing an id is ignored by the plugin and reported as a conflict.
+`id` is assigned by the CLI and is opaque to the panel; it must match
+`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, because it is both a file name and a URL path
+segment (a dot segment would escape the mailbox). Ids are **single-use for the life of the
+server session**; a reused id is refused rather than overwriting.
+
+`deadline` is not the caller's patience: the CLI adds a grace window, and a `wait: 0`
+command gets a **fire-and-forget horizon** (10 minutes by default) so a queued command is
+never written already-expired. That matters because the sweep deletes past-deadline
+commands: an `wait: 0` command whose deadline was "now" would be destroyed before a panel
+ever polled, which is the whole point of the mode.
 
 ### 2.3 Result file
 
@@ -108,7 +116,8 @@ session: a second file reusing an id is ignored by the plugin and reported as a 
 ```
 
 `status` ∈ `done | error | timeout` (§4.3). A failure is still a **result file** — never a
-missing one:
+missing one. A panel is not required to send `protocol`, `verb` or `duration_ms`; the CLI
+stamps them on read, so §4.2 holds for a minimal plugin:
 
 ```json
 { "protocol": 1, "id": "cmd-0007", "ok": false, "status": "error",
@@ -151,9 +160,20 @@ retriable by hand, and never a lost result.
 
 ### 2.6 Stale sweeping
 
-The CLI deletes outbox entries whose `deadline` has passed and which have no result, and
-deletes results older than the last read. `kwik exporter status` reports both queue depths
-so a stuck export is visible rather than a silent hang.
+Deleting and counting are **separate operations**, because a read must not destroy mail: a
+status endpoint that swept would eat a `wait: 0` command before the panel could poll it.
+
+* **Counting** is what `status` does: it reports `queue.stale` (past deadline, no result)
+  and never removes anything.
+* **Deleting** happens in the two places that own the mailbox long enough to do it — the
+  serving process sweeps at start and every 10 s, and every command the CLI sends sweeps
+  once first. The rule is: commands past their `deadline` with no result, and results
+  written more than `exporterResultGrace` ago (10 minutes) that nobody read.
+
+The grace is deliberately unrelated to heartbeat freshness: 30 seconds of "is the panel
+alive" has nothing to do with how long a client may take to fetch an answer. A client that
+polls later than the grace gets `404 unknown_id`, which is why `kwik exporter result <id>`
+is a read, not a wait.
 
 ---
 
@@ -221,7 +241,9 @@ The §5 catalog, machine-readable, so a client can discover verbs and their argu
 ```
 
 * `protocol` is required; a mismatch is `400 protocol_mismatch`.
-* `id` is optional; the CLI assigns `cmd-<n>`.
+* `id` is optional; the CLI assigns one. It must match
+  `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and is single-use; anything else is `400
+  bad_request` (it is a file name, so a dot segment would escape the mailbox).
 * `wait` is seconds; absent or `0` answers `202` immediately (§3.6).
 * `wait > 0` blocks and answers `200` with a Result (§4.2).
 
@@ -353,8 +375,12 @@ Result with `status:"error"` (§4.3) — there is deliberately no `500`/`504`.
 | 400 | `protocol_mismatch` | missing or wrong `protocol` |
 | 404 | `unknown_id` | `/result/<id>` unknown, or already reaped |
 | 404 | `unknown_path` | path outside the endpoint set |
-| 405 | `method_not_allowed` | wrong method on a known path |
-| 409 | `no_plugin` | a **blocking** (`wait > 0`) enqueue and the heartbeat is stale (§2.4) |
+| 405 | `method_not_allowed` | wrong method on a known path, including `/result/<id>` |
+| 409 | `no_plugin` | a **blocking** (`wait > 0`) enqueue and the heartbeat is stale (§2.4) — checked *before* anything is written |
+| 500 | `io_error` | the mailbox could not be read or written (disk, permissions) |
+
+A refused request (400/409) never leaves a command in the outbox: the panel must not be
+able to run work the caller was told was rejected.
 
 In the **mailbox** layer the same codes appear inside a result file's `error`, except
 `protocol_mismatch`, which is surfaced through the heartbeat (§2.4) because there is no
