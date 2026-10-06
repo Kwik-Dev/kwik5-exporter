@@ -17,7 +17,10 @@ import { HEARTBEAT_EVERY_MS, POLL_EVERY_MS, heartbeatPayload, okResult, errorRes
 import { ensureMailbox, readCommands, removeCommand, writeHeartbeat, writeResult } from "./mailbox";
 import { activeDocumentName, coverageIssues, emptySession, execute, photoshopVersion, resolveSession, Session } from "./verbs";
 
-export const PLUGIN_VERSION = "0.1.0";
+// From the shipped manifest rather than a literal, so the version the CLI
+// compares (PROTOCOL.md §7) cannot drift from the one in the bundle.
+const manifest = require("../../plugin/manifest.json");
+export const PLUGIN_VERSION: string = String(manifest.version || "");
 
 export interface ExporterEvents {
   onCommand?: (verb: string, id: string) => void;
@@ -30,6 +33,15 @@ let session: Session = emptySession();
 let polling = false;
 let beating = false;
 let events: ExporterEvents = {};
+
+/**
+ * generation invalidates an in-flight start().
+ *
+ * start() awaits twice before it owns the timers, and the panel re-runs the
+ * effect when the project folder changes — so a stale start must not install
+ * intervals on top of the new one, or they are never cleared.
+ */
+let generation = 0;
 
 /** running() -> true while the poll loop is installed. */
 export function running(): boolean {
@@ -49,6 +61,7 @@ export function currentSession(): Session {
  */
 export async function start(root: string, opts: ExporterEvents = {}): Promise<void> {
   stop();
+  const mine = ++generation;
   events = opts;
   session = emptySession();
 
@@ -61,6 +74,9 @@ export async function start(root: string, opts: ExporterEvents = {}): Promise<vo
     }
   }
 
+  // A newer start() (or a stop()) won while we were resolving: install nothing.
+  if (mine !== generation) return;
+
   // Fail loudly in the console if this build cannot answer a verb the contract
   // lists: the CLI would otherwise just time out with no explanation.
   const missing = coverageIssues();
@@ -71,19 +87,27 @@ export async function start(root: string, opts: ExporterEvents = {}): Promise<vo
   // Beat once immediately, so `kwik exporter status` is useful the moment the
   // panel opens rather than a second later.
   await beat();
+  if (mine !== generation) return;
 
   beatTimer = setInterval(() => void beat(), HEARTBEAT_EVERY_MS);
   pollTimer = setInterval(() => void poll(), POLL_EVERY_MS);
 }
 
-/** stop() — tear the loop down. Called when the panel unmounts. */
+/**
+ * stop() — tear the timers down.
+ *
+ * It deliberately does NOT clear `polling`/`beating`: those guards belong to the
+ * task that set them, and clearing a poll's guard while it is still executing a
+ * verb would let the next start() pick up the same command file — which is still
+ * in the outbox until that verb finishes — and run it a second time. The
+ * in-flight task clears its own guard in its `finally`.
+ */
 export function stop(): void {
+  generation++;
   if (pollTimer !== null) clearInterval(pollTimer);
   if (beatTimer !== null) clearInterval(beatTimer);
   pollTimer = null;
   beatTimer = null;
-  polling = false;
-  beating = false;
 }
 
 /** setRoot(root) — point an already-running client at a different project. */
@@ -108,10 +132,14 @@ async function beat(): Promise<void> {
 /**
  * pollOnce() — look for one command and run it.
  *
- * Exported so a test or the panel's own console can drive a single tick; the
- * loop simply calls it. Ordering is the contract: the result is durable before
- * the command disappears (§2.5), and a command past its deadline is skipped
- * because the CLI has already reported that timeout.
+ * Exported for the panel's console. It is NOT usable from a headless test: this
+ * module imports mailbox.ts, which requires uxp at load time, so the file I/O the
+ * ordering rule depends on can only be exercised inside Photoshop (see
+ * docs/EXPORTER-TESTING.md in kwik5-CLI).
+ *
+ * Ordering is the contract: the result is durable before the command disappears
+ * (§2.5), and a command past its deadline is skipped because the CLI has already
+ * reported that timeout.
  */
 export async function pollOnce(now: number = Date.now()): Promise<string | null> {
   if (!session.root || polling) return null;

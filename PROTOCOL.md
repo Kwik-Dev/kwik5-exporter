@@ -133,11 +133,26 @@ stamps them on read, so §4.2 holds for a minimal plugin:
   "protocol": 1,
   "plugin": "0.1.0",
   "photoshop": "25.9.0",
-  "pid": 9134,
   "activeDocument": "page01.psd",
   "at": "2026-10-06T09:50:31Z"
 }
 ```
+
+`activeDocument` and `photoshop` are informational; the CLI only requires
+`protocol`, `plugin` and `at`. There is no `pid`: UXP does not expose one, and a
+fabricated value in a field the contract calls meaningful is worse than its
+absence.
+
+**A long verb starves the heartbeat.** The panel is one JS thread: while a verb
+is running, the timer that rewrites `plugin.json` cannot fire, so `at` stops
+advancing. An export that takes longer than 30 s therefore makes a live,
+mid-export panel look *disconnected* to the CLI, and a **second** blocking
+enqueue fails fast with `409 no_plugin` even though the panel is working.
+
+`--wait 0` is the escape hatch today: it queues without requiring a fresh
+heartbeat, so work can be handed over while an export runs. The durable fix is to
+treat an unexpired outbox entry as evidence of liveness too, which would need a
+contract change here rather than a patch in either client.
 
 The CLI treats the plugin as **connected** when `at` is under 30 s old. A stale or missing
 heartbeat is what "exporter not connected — open Window ▸ Extensions ▸ Kwik Exporter" means,

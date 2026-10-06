@@ -2,6 +2,7 @@ import App from "./App";
 const manifest = require("../plugin/manifest.json");
 
 import { entrypoints } from "uxp";
+import { stop as stopExporter } from "./exporter";
 //panel
 import PanelController from "./controllers/PanelController"
 //for jest tests
@@ -21,7 +22,13 @@ const main = async() => {
     },
     destroy() {
         return new Promise(function (resolve, reject) {
-            console.log("Plugin has been loaded, plugin.create has been triggered.");
+            // The panel's DOM is never unmounted (PanelController.hide just
+            // detaches it), so a React effect cleanup cannot be relied on to
+            // end the exporter loop. Without this the heartbeat keeps beating
+            // after the panel closes, the CLI still reports "connected", and it
+            // would enqueue work no panel is there to run.
+            stopExporter();
+            console.log("Plugin destroyed");
             resolve();
         });
     }

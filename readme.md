@@ -30,8 +30,14 @@ The copy scripts read a sibling checkout of `kwik5-project-template`
 
 ## Run
 
-Load `dist/` with the Adobe UXP Developer Tool (or pack a `.ccx` and double-click
-it), then open **Window ▸ Extensions (legacy) ▸ Kwik Exporter**.
+Load `dist/` with the Adobe UXP Developer Tool — **Add Plugin** → the
+`dist/manifest.json` → **Load** — then open **Plugins ▸ Kwik Exporter**. To test
+what a user gets, use UDT's **Package** action to produce a `.ccx` and
+double-click it; there is no packer in this repo, and the `.ccx` sitting in the
+repo root predates `src/exporter/`, so do not install that one.
+
+The end-to-end procedure, including the failure paths, is
+`kwik5-CLI/docs/EXPORTER-TESTING.md`.
 
 ## Driving the panel from the CLI (the mailbox)
 

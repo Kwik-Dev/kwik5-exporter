@@ -44,8 +44,9 @@ export interface Result {
  * CATALOG is PROTOCOL.md §5, as names only.
  *
  * It is duplicated on purpose: it is the one list both repos must agree on, and
- * having it here (pure, no UXP) lets a test notice when the CLI grows a verb that
- * this panel does not know. verbs.ts checks its registry against it at startup.
+ * having it here (pure, no UXP) lets a test compare it against PROTOCOL.md and
+ * the stub, and lets client.ts report at startup any verb this build cannot
+ * answer (verbs.ts, coverageIssues).
  */
 export const CATALOG = [
   "ping",
@@ -77,12 +78,17 @@ export function isUsable(command: unknown, now: number = Date.now()): command is
   if (c.protocol !== PROTOCOL) return false;
   if (typeof c.id !== "string" || !ID_PATTERN.test(c.id)) return false;
   if (typeof c.verb !== "string" || c.verb === "") return false;
-  if (typeof c.deadline === "string") {
-    const at = Date.parse(c.deadline);
-    // A command past its deadline is abandoned: the CLI has already given up
-    // and reported a timeout, so running it would be work nobody asked for.
-    if (!Number.isNaN(at) && at < now) return false;
-  }
+  // The deadline must be there and readable. A command without one cannot be
+  // judged (or swept) at all, and running something we cannot reason about is
+  // worse than leaving it: the CLI writes one on every command.
+  if (typeof c.deadline !== "string") return false;
+  const at = Date.parse(c.deadline);
+  if (Number.isNaN(at)) return false;
+  // A command past its deadline is abandoned: the CLI has already given up and
+  // reported a timeout, so running it would be work nobody asked for.
+  if (at < now) return false;
+
+  if (!c.args || typeof c.args !== "object" || Array.isArray(c.args)) return false;
   return true;
 }
 
@@ -149,21 +155,33 @@ export function errorResult(
   };
 }
 
-/** The heartbeat the CLI reads to decide whether the panel is polling (§2.4). */
+/**
+ * The heartbeat the CLI reads to decide whether the panel is polling (§2.4).
+ *
+ * No `pid`: UXP does not expose one, and a fabricated 0 would be a field the
+ * contract calls meaningful with a value that is not. §2.4 shows `pid` as an
+ * example, not a requirement.
+ */
 export function heartbeatPayload(plugin: string, photoshop: string, activeDocument = ""): Record<string, unknown> {
   return {
     protocol: PROTOCOL,
     plugin,
     photoshop,
-    pid: 0,
     activeDocument,
     at: new Date().toISOString(),
   };
 }
 
-/** The mailbox layout, so this side cannot drift from the CLI's (§2.1). */
+/**
+ * The mailbox layout, so this side cannot drift from the CLI's (§2.1).
+ *
+ * The root is normalised to forward slashes: the CLI builds its side with the
+ * platform separator, and on Windows a mix of the two is legal but confusing to
+ * read in a log. UXP accepts either.
+ */
 export function mailboxPaths(root: string) {
-  const dir = `${trimSlashes(root)}/.kwik/exporter`;
+  const normalised = trimSlashes(root).replace(/\\/g, "/");
+  const dir = `${normalised}/.kwik/exporter`;
   return {
     dir,
     outbox: `${dir}/outbox`,

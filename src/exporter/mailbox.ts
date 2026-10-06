@@ -17,18 +17,47 @@ const fs = require("uxp").storage.localFileSystem;
 
 type Entry = any;
 
-/** ensureFolder walks down from the root, creating what is missing. */
+/**
+ * fileUrl turns a native path into the URL UXP expects.
+ *
+ * A Windows path needs a leading slash after the scheme (`file:/C:/…`); a POSIX
+ * path already has one. Everything is normalised to forward slashes first.
+ */
+export function fileUrl(path: string): string {
+  const clean = String(path).replace(/\\/g, "/");
+  return `file:${/^[A-Za-z]:/.test(clean) ? "/" + clean : clean}`;
+}
+
+/**
+ * ensureFolder walks down from the root, creating what is missing.
+ *
+ * The base case is the filesystem root: without it a path that has no ancestor
+ * to walk up to (the root itself, a bare segment, a drive root) would recurse
+ * forever, because the trailing-separator strip turns the one terminating path
+ * into the one that cannot terminate.
+ */
 export async function ensureFolder(path: string): Promise<Entry> {
   const clean = String(path).replace(/[/\\]+$/, "");
+
+  if (clean === "") {
+    return fs.getEntryWithUrl("file:/");
+  }
+
   try {
-    const entry = await fs.getEntryWithUrl(`file:${clean}`);
+    const entry = await fs.getEntryWithUrl(fileUrl(clean));
     if (entry && entry.isFolder) return entry;
   } catch (_) {
     // fall through and create it
   }
-  const parts = clean.split("/");
+
+  const parts = clean.split(/[/\\]/);
   const name = parts.pop();
-  const parentPath = parts.join("/") || "/";
+  const parentPath = parts.join("/");
+
+  if (!name || parentPath === clean) {
+    throw new Error(`cannot create folder: ${path}`);
+  }
+
   const parent = await ensureFolder(parentPath);
   return parent.createFolder(name);
 }
@@ -50,24 +79,20 @@ export async function readJson(entry: Entry): Promise<unknown> {
 }
 
 /**
- * writeJsonAtomic writes `<name>` via a temp sibling and a rename.
+ * writeJsonAtomic writes `<name>` via a temp sibling and an overwriting rename.
  *
- * UXP has no POSIX rename over an existing file, so an existing target is
- * deleted first — the window is inside the mailbox, where a missing result is
- * what "not answered yet" already means.
+ * `renameEntry` takes `{ overwrite: true }` (UXP storage API), which is what
+ * makes this actually atomic. Deleting the target first — the obvious way to
+ * satisfy "no rename over an existing file" — would instead leave the file
+ * *missing* for a moment, and this writes the heartbeat once a second. The CLI
+ * reads that file to decide whether the panel is connected, so a missing window
+ * is a spurious "exporter not connected" / 409 no_plugin on a live panel.
  */
 export async function writeJsonAtomic(folder: Entry, name: string, value: unknown): Promise<void> {
   const tmp = `${name}.tmp`;
   const file = await folder.createFile(tmp, { overwrite: true });
   await file.write(JSON.stringify(value, null, 2));
-
-  try {
-    const existing = await folder.getEntry(name);
-    await existing.delete();
-  } catch (_) {
-    // no previous file
-  }
-  await folder.renameEntry(file, name);
+  await folder.renameEntry(file, name, { overwrite: true });
 }
 
 /** listJson returns the JSON entries in a folder, ignoring temp files. */
@@ -122,7 +147,7 @@ export async function resolveProjectRoot(folder: Entry): Promise<string> {
 
   let current = folder.nativePath;
   for (let i = 0; i < 8; i++) {
-    const parent = current.replace(/[/\\]+$/, "").split("/").slice(0, -1).join("/");
+    const parent = current.replace(/[/\\]+$/, "").split(/[/\\]/).slice(0, -1).join("/");
     if (!parent || parent === current) break;
     const entry = await entryOrNull(parent);
     if (entry && (await hasMarker(entry))) return parent;
@@ -142,7 +167,7 @@ async function hasMarker(folder: Entry): Promise<boolean> {
 
 export async function entryOrNull(path: string): Promise<Entry | null> {
   try {
-    return await fs.getEntryWithUrl(`file:${path}`);
+    return await fs.getEntryWithUrl(fileUrl(path));
   } catch (_) {
     return null;
   }

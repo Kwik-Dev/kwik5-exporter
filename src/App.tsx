@@ -34,6 +34,11 @@ import { unmergeHandler, unmergeCancelHandler, initListener as groupsInit, loadU
 import {readHistory,writeHistory, getFolder} from './utils/storage'
 import { start as startExporter, stop as stopExporter } from './exporter'
 
+// What `projectFolder` holds until the user picks one. Starting the exporter on
+// this string would create (or fail to create) a folder named after it at the
+// volume root, once a second, forever.
+const NO_PROJECT = 'please set a kwik project folder'
+
 //import { SortSampleApp } from './components/SortSampleApp';
 
 // import { DroppableListBoxExample } from './components/DroppableListBoxExample.tsx_'
@@ -115,7 +120,10 @@ const App: React.FC<any> = () => {
   const [psds, setPSDs]                   = useState([])
   const [selections, setSelections]       = useState([])
   const [psdFolder, setPSDFolder]         = useState()
-  const [projectFolder, setProjectFolder] = useState({nativePath:'please set a kwik project folder'})
+  // The sentinel is compared against, not merely checked for emptiness: the
+  // exporter client below must not start polling a path that only means
+  // "the user has not chosen anything yet".
+  const [projectFolder, setProjectFolder] = useState({nativePath: NO_PROJECT})
   // const [solar2DFolder, setSolar2DFolder] = useState({nativePath:'please set a Solar2D folder'})
 
 
@@ -547,7 +555,10 @@ const publishAssets = async (event) =>{
   // SPEC section 28, PROTOCOL.md section 2). It lives here rather than in
   // main.js because it needs the resolved project folder, and it is stopped on
   // unmount so two panels never race for one command.
-  const exporterRoot = projectFolder && projectFolder.nativePath;
+  const exporterRoot =
+    projectFolder && projectFolder.nativePath && projectFolder.nativePath !== NO_PROJECT
+      ? projectFolder.nativePath
+      : "";
   useEffect(() => {
     if (!exporterRoot) return;
     startExporter(exporterRoot, {

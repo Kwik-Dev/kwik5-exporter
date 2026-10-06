@@ -18,6 +18,7 @@ import { publishAssetsHandler } from "../commands/publishAssetHandler";
 import { publishScenesIndex } from "../commands/publishScenesIndex";
 import { publishSelectionsHandler } from "../commands/publishSelectionsHandler";
 import { loadSimulatorHandler } from "../commands/simulatorHandlerHandler";
+import { loadUnmergedGroups, unmergeCancelHandler, unmergeHandler } from "../commands/groupsHandler";
 import { validateLayerNamesHandler } from "../commands/validateLayerNames";
 import { readHistory, writeHistory } from "../utils/storage";
 import { entryOrNull, readJson } from "./mailbox";
@@ -108,11 +109,22 @@ export async function resolveSession(root: string, session: Session): Promise<vo
   session.bookFolder = book ? await entryOrNull(`${root}/Solar2D/App/${book}`) : null;
 }
 
-function requireFolders(session: Session): { psdFolder: any; bookFolder: any } {
+/**
+ * requireFolders — the folders a verb actually needs, and no more.
+ *
+ * Asking for both everywhere was wrong: `export.images` works on the active
+ * document and only needs the book, and requiring a psd folder it never reads
+ * made it fail for projects without one.
+ */
+function requireFolders(
+  session: Session,
+  needed: Array<"psdFolder" | "bookFolder"> = ["psdFolder", "bookFolder"],
+): { psdFolder: any; bookFolder: any } {
   if (!session.root) throw new Error("no project is open: run project.open first");
-  if (!session.psdFolder || !session.bookFolder) {
+  const missing = needed.filter((key) => !session[key]);
+  if (missing.length > 0) {
     throw new Error(
-      `no book is selected in ${session.root}: run book.select, or open the exporter panel and pick one`,
+      `no ${missing.join(" and ")} in ${session.root}: run book.select, or open the exporter panel and pick one`,
     );
   }
   return { psdFolder: session.psdFolder, bookFolder: session.bookFolder };
@@ -209,17 +221,25 @@ const VERBS: Record<string, Verb> = {
     return { log: [`created ${name}`], data: { name, bounds: { width: portrait ? 1280 : 1920, height: portrait ? 1920 : 1280 } } };
   },
 
+  // The page list matters: publishCodeHandler feeds it straight to
+  // publishScenesIndex, which rewrites index.lua from it. Passing [] (the
+  // obvious "we have no selections" move) would blank the book's index.
   "export.code": async (args, session) => {
-    const { bookFolder } = requireFolders(session);
-    await publishCodeHandler({}, [], bookFolder, Boolean(args.skipScenes));
-    return { log: ["code exported"], data: { files: ["components/index.lua"] } };
+    const { psdFolder, bookFolder } = requireFolders(session, ["bookFolder", "psdFolder"]);
+    const psds = Array.isArray(args.psds) && args.psds.length > 0 ? args.psds : await scanPsds(psdFolder);
+    await publishCodeHandler({}, psds, bookFolder, args.skipScenes === true);
+    return { log: [`code exported for ${psds.length} page(s)`], data: { files: [] } };
   },
 
+  // Works on the active document, so it needs no psd folder: asking for one
+  // made this verb fail in projects that have none.
   "export.images": async (args, session) => {
-    const { psdFolder, bookFolder } = requireFolders(session);
-    await publishAssetsHandler({ shiftKey: Boolean(args.selectionOnly) }, [], bookFolder);
-    void psdFolder;
-    return { log: [args.selectionOnly ? "selection exported" : "all layers exported"], data: { images: 1 } };
+    const { bookFolder } = requireFolders(session, ["bookFolder"]);
+    await publishAssetsHandler({ shiftKey: args.selectionOnly === true }, [], bookFolder);
+    return {
+      log: [args.selectionOnly ? "selected layers exported" : "all layers exported"],
+      data: { images: 1, files: [] },
+    };
   },
 
   "export.scenesIndex": async (args, session) => {
@@ -238,21 +258,32 @@ const VERBS: Record<string, Verb> = {
     let selections = Array.isArray(args.selections) ? args.selections : [];
     if (args.all || selections.length === 0) selections = await scanPsds(psdFolder);
 
+    // `images` defaults OFF: the CLI refuses to guess what a Publish click
+    // meant, so a command that did not ask for images does not get them.
     const props = {
       selections,
-      isAll: Boolean(args.all),
+      isAll: args.all === true,
       textRange: String(args.textRange || ""),
-      isExportImages: args.images !== false,
-      isExportCode: Boolean(args.code),
-      isExportThumbnails: Boolean(args.thumbnails),
+      isExportImages: args.images === true,
+      isExportCode: args.code === true,
+      isExportThumbnails: args.thumbnails === true,
     };
+
+    // Mirror the handler's own filter exactly, so the counts describe the pages
+    // it actually processed rather than a different set (it drops rows whose
+    // `selected` is not truthy unless `isAll`).
+    const chosen = selections.filter((s: any) => s.selected);
+    const processed = chosen.length === 0 && props.isAll ? selections : chosen;
+
     const message = failIfError(await publishSelectionsHandler(props, psdFolder, bookFolder));
     return {
       log: [message],
       data: {
-        pages: selections.filter((s: any) => s.selected !== false).map((s: any) => String(s.name).replace(/\.psd$/i, "")),
-        images: props.isExportImages ? selections.length : 0,
-        thumbnails: props.isExportThumbnails ? 1 : 0,
+        pages: processed.map((s: any) => String(s.name).replace(/\.psd$/i, "")),
+        // Pages whose images were exported. The exact PNG count depends on the
+        // layer tree and is not known here; one exportDocumentAsPng runs per page.
+        images: props.isExportImages ? processed.length : 0,
+        thumbnails: props.isExportThumbnails ? processed.length : 0,
         files: [],
       },
     };
@@ -267,13 +298,52 @@ const VERBS: Record<string, Verb> = {
  * that names the reason, so a caller sees "not implemented" rather than a bare
  * timeout. `kwik exporter verbs` still lists them: the catalog is the contract.
  */
+const GROUP_VERBS: Record<string, Verb> = {
+  // The handlers derive everything from the active document and the book folder,
+  // and only *hand* the rows to a callback — which can be a collector. So these
+  // need no tab state after all.
+  "groups.list": async (_args, session) => {
+    const { bookFolder } = requireFolders(session, ["bookFolder"]);
+    const groups: any[] = [];
+    await loadUnmergedGroups(bookFolder, (rows: any[]) => groups.push(...(rows || [])));
+    return { data: { groups } };
+  },
+
+  "groups.unmerge": async (_args, session) => {
+    const { bookFolder } = requireFolders(session, ["bookFolder"]);
+    const groups: any[] = [];
+    await unmergeHandler({ bookFolder, setGroups: (rows: any[]) => groups.push(...(rows || [])) });
+    return { log: ["unmerged"], data: { groups } };
+  },
+
+  "groups.cancel": async (args, session) => {
+    const { bookFolder } = requireFolders(session, ["bookFolder"]);
+    const groups = Array.isArray(args.groups) ? args.groups : [];
+    if (groups.length === 0) throw new Error("groups.cancel requires groups");
+
+    // unmergeCancelHandler does read the ticked rows, and §5 defines this verb's
+    // args as exactly that list — so the command carries what the panel's tab
+    // would have supplied.
+    await unmergeCancelHandler({ groups, bookFolder, setGroups: () => {} });
+    const removed = groups.filter((g: any) => g.selected).length;
+    return { log: [`cancelled ${removed} group(s)`], data: { groups: [], removed } };
+  },
+};
+
+Object.assign(VERBS, GROUP_VERBS);
+
+/**
+ * Not wired, and honest about why.
+ *
+ * Each of these needs something a command cannot carry. The reasons are checked
+ * against the handlers, not assumed: an earlier version of this map claimed the
+ * three group verbs needed the panel's tab state, which was simply wrong.
+ * `kwik exporter verbs` still lists them — the catalog is the contract.
+ */
 const NOT_WIRED: Record<string, string> = {
-  "project.new": "creating a project runs the panel's New Project dialog; use `kwik new`",
-  "book.new": "adding a book runs the panel's New Book dialog; use `kwik book new`",
-  "book.select": "selecting a book needs the panel's row state; open the panel and pick one",
-  "groups.list": "the layer-group table is panel state (Layer Groups tab)",
-  "groups.unmerge": "unmerging needs the ticked group rows; use the panel's Layer Groups tab",
-  "groups.cancel": "cancelling needs the ticked group rows; use the panel's Layer Groups tab",
+  "project.new": "the panel's handler ends in a modal alert; use kwik new instead",
+  "book.new": "the panel's handler ends in a modal alert; use kwik book new instead",
+  "book.select": "selecting a book opens a native folder picker; open the panel and pick one",
 };
 
 export function knows(verb: string): boolean {

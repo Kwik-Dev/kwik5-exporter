@@ -32,6 +32,17 @@ const command = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+describe("the protocol number", () => {
+  // Literal, not relative: every other assertion here uses the constant, so
+  // bumping PROTOCOL alone would leave this whole suite green while the CLI -
+  // which pins the literal on its side - refuses every command.
+  test("is 1 on the panel side too", () => {
+    expect(PROTOCOL).toBe(1);
+    expect(isUsable({ ...command(), protocol: 1 }, Date.parse("2026-10-06T10:00:00Z"))).toBe(true);
+    expect(isUsable({ ...command(), protocol: 2 }, Date.parse("2026-10-06T10:00:00Z"))).toBe(false);
+  });
+});
+
 describe("the mailbox layout", () => {
   // Literals, not a round trip through the same helper: PROTOCOL.md §2.1 binds
   // these names, and the CLI derives its side independently.
@@ -50,6 +61,13 @@ describe("the mailbox layout", () => {
 
   test("names a result after its id", () => {
     expect(resultFileName("cmd-abc123")).toBe("cmd-abc123.result.json");
+  });
+
+  // The CLI builds its side with the platform separator; Windows must not end up
+  // with a path that is half backslash, half forward slash.
+  test("normalises a Windows root", () => {
+    expect(mailboxPaths("C:\\Users\\me\\Book").outbox).toBe("C:/Users/me/Book/.kwik/exporter/outbox");
+    expect(mailboxPaths("C:\\Users\\me\\Book\\").dir).toBe("C:/Users/me/Book/.kwik/exporter");
   });
 });
 
@@ -92,6 +110,28 @@ describe("isUsable", () => {
       expect(isUsable(value)).toBe(false);
     }
   });
+
+  // A command we cannot judge is a command we must not run: without a deadline
+  // it can never be swept either, so it would occupy the queue forever.
+  test("refuses a command with no usable deadline", () => {
+    const now = Date.parse("2026-10-06T10:00:00Z");
+    expect(isUsable(command({ deadline: undefined }), now)).toBe(false);
+    expect(isUsable(command({ deadline: 12345 }), now)).toBe(false);
+    expect(isUsable(command({ deadline: "sometime" }), now)).toBe(false);
+  });
+
+  test("refuses args that are not an object", () => {
+    const now = Date.parse("2026-10-06T10:00:00Z");
+    expect(isUsable(command({ args: "nope" }), now)).toBe(false);
+    expect(isUsable(command({ args: [] }), now)).toBe(false);
+    expect(isUsable(command({ args: undefined }), now)).toBe(false);
+  });
+
+  test("treats exactly-at-deadline as usable", () => {
+    const deadline = Date.parse("2026-10-06T10:10:00Z");
+    expect(isUsable(command(), deadline)).toBe(true);
+    expect(isUsable(command(), deadline + 1)).toBe(false);
+  });
 });
 
 describe("selectNext", () => {
@@ -123,6 +163,13 @@ describe("selectNext", () => {
   test("returns null when there is nothing to do", () => {
     expect(selectNext([], now)).toBeNull();
     expect(selectNext([command({ deadline: "2026-10-06T09:00:00Z" })], now)).toBeNull();
+  });
+
+  test("is stable for equal stamps, so the same command is chosen every tick", () => {
+    const stamp = "2026-10-06T09:59:00Z";
+    const first = selectNext([command({ id: "cmd-a", enqueuedAt: stamp }), command({ id: "cmd-b", enqueuedAt: stamp })], now);
+    const second = selectNext([command({ id: "cmd-a", enqueuedAt: stamp }), command({ id: "cmd-b", enqueuedAt: stamp })], now);
+    expect(first?.id).toBe(second?.id);
   });
 
   test("sorts an unreadable stamp last, so it cannot jump the queue", () => {
