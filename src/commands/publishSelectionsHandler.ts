@@ -53,7 +53,13 @@ export const publishSelectionsHandler = async (props, srcFolder, outFolder): Pro
 
   }catch(e){
     console.log(e)
-    return "Error in publish all"
+    // Carry the reason out. The caller only ever sees this string, and a bare
+    // "Error in publish all" turned a precise Photoshop error - "saveDocumentSelection
+    // may modify the state of Photoshop. Such events are only allowed from inside a
+    // modal scope" - into a hunt through this console. Keep the leading "Error":
+    // the CLI keys off it to tell a returned failure from a success.
+    const reason = e && (e as any).message ? (e as any).message : String(e)
+    return `Error in publish all: ${reason}`
   }
 }
 
