@@ -12,6 +12,7 @@ import { describe, expect, test } from "bun:test";
 import {
   CATALOG,
   ID_PATTERN,
+  ROOT_STORAGE_KEY,
   PROTOCOL,
   errorResult,
   heartbeatPayload,
@@ -178,6 +179,15 @@ describe("selectNext", () => {
       now,
     );
     expect(next?.id).toBe("cmd-good");
+  });
+});
+
+describe("the remembered root", () => {
+  // Pinned by literal: this key is the only thing that survives a plugin reload,
+  // so renaming it would make every existing panel forget where it was polling -
+  // silently, because nothing reads the old key.
+  test("uses a stable localStorage key", () => {
+    expect(ROOT_STORAGE_KEY).toBe("kwik-exporter-root");
   });
 });
 

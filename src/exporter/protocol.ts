@@ -16,6 +16,16 @@ export const POLL_EVERY_MS = 500;
 /** The heartbeat is rewritten on this cadence, which is the "connected" signal. */
 export const HEARTBEAT_EVERY_MS = 1000;
 
+/**
+ * The localStorage key the client remembers its project root under.
+ *
+ * A plugin reload is a fresh JS context, so this is the only thing that survives
+ * one — and it is what lets the client resume polling without the panel being
+ * re-shown. Here rather than in client.ts so a test can pin it: renaming it would
+ * silently lose the memory (the old key would just never be read again).
+ */
+export const ROOT_STORAGE_KEY = "kwik-exporter-root";
+
 /** The id is a file name and a URL segment, so it may not contain a separator. */
 export const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 

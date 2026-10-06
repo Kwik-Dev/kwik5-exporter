@@ -10,6 +10,6 @@
  * away. See src/App.tsx.
  */
 
-export { start, stop, setRoot, pollOnce, running, currentSession, PLUGIN_VERSION } from "./client";
+export { start, stop, setRoot, pollOnce, running, currentSession, startFromPersisted, PLUGIN_VERSION } from "./client";
 export { implemented, notWired, coverageIssues, activeDocumentName, photoshopVersion } from "./verbs";
 export { PROTOCOL, mailboxPaths, resultFileName } from "./protocol";

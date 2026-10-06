@@ -13,7 +13,15 @@
  * result file instead of expecting a reply from a server.
  */
 
-import { HEARTBEAT_EVERY_MS, POLL_EVERY_MS, heartbeatPayload, okResult, errorResult, selectNext } from "./protocol";
+import {
+  HEARTBEAT_EVERY_MS,
+  POLL_EVERY_MS,
+  ROOT_STORAGE_KEY,
+  errorResult,
+  heartbeatPayload,
+  okResult,
+  selectNext,
+} from "./protocol";
 import { ensureMailbox, readCommands, removeCommand, writeHeartbeat, writeResult } from "./mailbox";
 import { activeDocumentName, coverageIssues, emptySession, execute, photoshopVersion, resolveSession, Session } from "./verbs";
 
@@ -42,6 +50,31 @@ let events: ExporterEvents = {};
  * intervals on top of the new one, or they are never cleared.
  */
 let generation = 0;
+
+/**
+ * Where the client remembers the root it is polling.
+ *
+ * This has to survive a plugin reload, and a reload is a fresh JS context, so it
+ * goes in localStorage — the same place the panel keeps its own folder tokens.
+ * The key itself lives in protocol.ts so a test can pin it.
+ */
+function persistRoot(root: string): void {
+  if (!root) return;
+  try {
+    localStorage.setItem(ROOT_STORAGE_KEY, root);
+  } catch (e) {
+    // Storage can be unavailable; losing the memory is not worth failing over.
+    console.warn("exporter: cannot remember the project root", e);
+  }
+}
+
+function persistedRoot(): string {
+  try {
+    return localStorage.getItem(ROOT_STORAGE_KEY) || "";
+  } catch (_) {
+    return "";
+  }
+}
 
 /** running() -> true while the poll loop is installed. */
 export function running(): boolean {
@@ -76,6 +109,9 @@ export async function start(root: string, opts: ExporterEvents = {}): Promise<vo
 
   // A newer start() (or a stop()) won while we were resolving: install nothing.
   if (mine !== generation) return;
+
+  // Committed to this root, so remember it: this is what a reload resumes.
+  persistRoot(session.root);
 
   // Fail loudly in the console if this build cannot answer a verb the contract
   // lists: the CLI would otherwise just time out with no explanation.
@@ -163,6 +199,12 @@ export async function pollOnce(now: number = Date.now()): Promise<string | null>
 
     await writeResult(inbox, result);
     await removeCommand(outbox, command.id);
+
+    // A command may have moved the session (project.open, psd.scan, book.select),
+    // and that is where the user was working — so a reload should come back here,
+    // not to whatever the panel's own folder picker last held.
+    persistRoot(session.root);
+
     events.onResult?.(command.verb, result.ok, result.error?.message);
     return command.id;
   } catch (e) {
@@ -175,4 +217,34 @@ export async function pollOnce(now: number = Date.now()): Promise<string | null>
 
 async function poll(): Promise<void> {
   await pollOnce();
+}
+
+/**
+ * startFromPersisted() — resume polling from the remembered root.
+ *
+ * A UDT reload destroys and re-creates the plugin without necessarily re-showing
+ * the panel, and the panel used to be the only place the client's root came
+ * from — so a reload left the plugin loaded, silent, and looking broken. There is
+ * no UXP refresh entrypoint to hook (Photoshop defines no custom entrypoints), so
+ * the plugin lifecycle is the hook instead:
+ *
+ *   plugin.create()            on every load, including a reload
+ *   PanelController.show()     every time the panel is shown
+ *
+ * **Callers must not await this.** From manifest v5, `panels.create`, `panels.show`
+ * and `panels.hide` have a 300 ms timeout, and a heartbeat plus a root resolution
+ * can exceed that. It is deliberately fire-and-forget.
+ *
+ * Returns false when nothing is remembered yet, which is the honest answer on a
+ * first run: the panel picks a folder and that is what gets remembered.
+ */
+export async function startFromPersisted(opts: ExporterEvents = {}): Promise<boolean> {
+  // Never install a second loop: create() and show() can both fire.
+  if (running()) return true;
+
+  const root = persistedRoot();
+  if (!root) return false;
+
+  await start(root, opts);
+  return true;
 }

@@ -57,8 +57,20 @@ contract is [`PROTOCOL.md`](./PROTOCOL.md).
 | `client.ts` | the two timers: heartbeat every 1 s, poll every 500 ms |
 
 It starts when the panel knows its project folder (`src/App.tsx`) and stops on
-unmount. A command past its deadline is skipped: the CLI has already reported
-that timeout, so running it would be work nobody is waiting for.
+plugin unload. A command past its deadline is skipped: the CLI has already
+reported that timeout, so running it would be work nobody is waiting for.
+
+**It resumes after a reload.** There is no UXP refresh entrypoint to hook —
+Photoshop defines no custom entrypoints — but a UDT reload is just unload + load,
+so `plugin.create()` runs again. That and `PanelController.show()` both call
+`startFromPersisted()`, which picks up the root the client last polled, remembered
+in `localStorage` under `kwik-exporter-root` (including a root set by
+`project.open`). A reload therefore needs no re-opening, and the CLI keeps working
+with the panel closed — which is the point of a mailbox.
+
+**Mind the 300 ms budget.** From manifest v5, `panels.create`, `panels.show` and
+`panels.hide` have a 300 ms timeout, so the resume is fire-and-forget: never
+awaited inside a lifecycle hook.
 
 **Implemented today:** `ping`, `project.status`, `project.open`, `project.show`,
 `psd.scan`, `history.list`, `history.clear`, `simulator.load`, `validate.layers`,
