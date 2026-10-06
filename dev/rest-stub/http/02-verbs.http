@@ -1,0 +1,256 @@
+# PROTOCOL.md §6 — one request per verb, through the real enqueue path.
+# Requires the SYNTHETIC stub (default): each enqueue answers itself.
+# run: httpyac send dev/rest-stub/http/02-verbs.http --all --var token=stub-token
+
+@baseUrl = http://127.0.0.1:8790
+@token = stub-token
+@contentType = application/json
+
+### ping
+# @name ping
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "ping", "args": {}, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body status == done
+?? body data.pong isTrue
+
+### project.status
+# @name projectStatus
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "project.status", "args": {}, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.book == book01
+?? body data.active_document == page01.psd
+?? body data.psds isArray
+
+### project.open
+# @name projectOpen
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "project.open", "args": { "root": "/tmp/MyBook" }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.root == /tmp/MyBook
+?? body data.psds isArray
+
+### project.new
+# @name projectNew
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "project.new", "args": { "dest": "/tmp/NewBook", "orientation": "portrait", "book": "book01", "withSample": true }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.book == book01
+
+### project.show
+# @name projectShow
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "project.show", "args": { "what": "book" }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.path exists
+
+### book.new
+# @name bookNew
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "book.new", "args": { "name": "chapter02" }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.book == chapter02
+
+### book.select
+# @name bookSelect
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "book.select", "args": { "path": "/tmp/MyBook/Solar2D/App/book01" }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.book exists
+
+### psd.scan
+# @name psdScan
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "psd.scan", "args": { "folder": "/tmp/MyBook/Photoshop/book01" }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.psds isArray
+
+### history.list
+# @name historyList
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "history.list", "args": {}, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.entries isArray
+
+### history.clear
+# @name historyClear
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "history.clear", "args": {}, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.entries isArray
+
+### export.selections — the Publish button
+# @name exportSelections
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{
+  "verb": "export.selections",
+  "args": {
+    "selections": [{ "name": "page01.psd", "alias": "page01", "selected": true }],
+    "all": false,
+    "images": true,
+    "code": true,
+    "thumbnails": true,
+    "textRange": ""
+  },
+  "wait": 5
+}
+?? status == 200
+?? body ok isTrue
+?? body data.pages isArray
+?? body data.images == 12
+
+### export.code — Export Code
+# @name exportCode
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "export.code", "args": { "psds": [{ "name": "page01.psd" }], "skipScenes": false }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.files isArray
+
+### export.images — Export Images
+# @name exportImages
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "export.images", "args": { "psds": [{ "name": "page01.psd" }], "selectionOnly": true }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.images == 1
+
+### export.scenesIndex
+# @name exportScenesIndex
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "export.scenesIndex", "args": { "selections": [{ "name": "page01.psd" }], "active": true }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.index == index.lua
+?? body data.main == main.lua
+
+### validate.layers — Validate Name & Opacity
+# @name validateLayers
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "validate.layers", "args": { "strict": false }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.checked == 12
+?? body data.issues isArray
+
+### groups.list — layer-group refresh
+# @name groupsList
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "groups.list", "args": {}, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.groups isArray
+
+### groups.unmerge
+# @name groupsUnmerge
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "groups.unmerge", "args": { "groups": [{ "name": "GroupA.SubA", "selected": true }] }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.groups isArray
+
+### groups.cancel
+# @name groupsCancel
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "groups.cancel", "args": { "groups": [{ "name": "GroupA.SubA", "selected": true }] }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.removed == 1
+
+### safeArea.create
+# @name safeAreaCreate
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "safeArea.create", "args": { "width": 1920, "height": 1280 }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.bounds.width == 1920
+
+### simulator.load
+# @name simulatorLoad
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "simulator.load", "args": { "path": "/tmp/MyBook/Solar2D" }, "wait": 5 }
+?? status == 200
+?? body ok isTrue
+?? body data.launched isTrue
+
+### fire-and-forget enqueue returns 202 with no wait
+# @name enqueueAsync
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "ping", "args": {}, "wait": 0 }
+?? status == 202
+?? body status == queued
+?? body id exists

@@ -4,7 +4,9 @@
   "scripts": {
     "build": "webpack --config webpack.dev.js && cpx \"plugin/kwik/**/*\" dist/kwik",
     "watch": "nodemon -w src -e js,json,css,html -w plugin -x \"bun run build\"",
-    "prod": "webpack --config webpack.prod.js"
+    "prod": "webpack --config webpack.prod.js",
+    "stub": "bun run dev/rest-stub/server.ts",
+    "stub:manual": "bun run dev/rest-stub/server.ts --no-plugin"
   },
   "license": "none",
   "private": true,

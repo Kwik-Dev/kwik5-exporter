@@ -1,0 +1,106 @@
+# PROTOCOL.md §4.2/§5 — the PLUGIN half of the protocol, stepped by hand.
+# Requires the MANUAL stub (no synthetic plugin):
+#   bun run dev/rest-stub/server.ts --token stub-token --no-plugin --quiet
+# run: httpyac send dev/rest-stub/http/04-plugin-loop.http --all --var token=stub-token
+
+@baseUrl = http://127.0.0.1:8790
+@token = stub-token
+@contentType = application/json
+
+### nothing can service a blocking enqueue → 409 no_plugin (fail fast, not a hang)
+# @name noPlugin
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "ping", "args": {}, "wait": 5 }
+?? status == 409
+?? body error.code == no_plugin
+
+### fire-and-forget enqueue is always accepted → 202 queued
+# @name enqueue
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "export.images", "args": { "psds": [{ "name": "page01.psd" }], "selectionOnly": false }, "id": "manual-1", "wait": 0 }
+?? status == 202
+?? body status == queued
+?? body id == manual-1
+
+### the panel long-polls and receives the queued command
+# @name next
+GET {{baseUrl}}/exporter/next?wait=2
+Authorization: Bearer {{token}}
+?? status == 200
+?? body protocol == 1
+?? body id == manual-1
+?? body verb == export.images
+?? body args.selectionOnly isFalse
+
+### an empty poll returns 204 after `wait` seconds, never hangs
+# @name nextIdle
+GET {{baseUrl}}/exporter/next?wait=2
+Authorization: Bearer {{token}}
+?? status == 204
+
+### the plugin posts the result, which resolves the waiter
+# @name result
+POST {{baseUrl}}/exporter/result
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{
+  "id": "manual-1",
+  "ok": true,
+  "log": ["page01.psd: 12 layers", "wrote assets/images/page01/bg.png"],
+  "data": { "images": 12, "files": ["assets/images/page01/bg.png"] },
+  "error": null
+}
+?? status == 200
+?? body accepted isTrue
+
+### the poll that just happened marks the panel connected
+# @name state
+GET {{baseUrl}}/exporter/state
+Authorization: Bearer {{token}}
+?? status == 200
+?? body panel.connected isTrue
+?? body queue.pending == 0
+?? body queue.completed == 1
+
+### a second result for the same id is refused → 404 unknown_id
+# @name duplicateResult
+POST {{baseUrl}}/exporter/result
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "id": "manual-1", "ok": true, "log": [], "data": {} }
+?? status == 404
+?? body error.code == unknown_id
+
+### the plugin reports a failure: the caller sees the plugin's code
+# @name enqueueFails
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "ping", "args": {}, "id": "manual-2", "wait": 0 }
+?? status == 202
+
+### …picked up…
+# @name nextFail
+GET {{baseUrl}}/exporter/next?wait=2
+Authorization: Bearer {{token}}
+?? status == 200
+?? body id == manual-2
+
+### …and reported as failed
+# @name resultFail
+POST {{baseUrl}}/exporter/result
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "id": "manual-2", "ok": false, "log": ["boom"], "data": {}, "error": { "code": "plugin_error", "message": "Photoshop said no" } }
+?? status == 200
+?? body accepted isTrue

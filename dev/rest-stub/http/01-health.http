@@ -1,0 +1,27 @@
+# PROTOCOL.md §4.1 / §4.2 — handshake and status.
+# run: httpyac send dev/rest-stub/http/01-health.http --all --var token=stub-token
+
+@baseUrl = http://127.0.0.1:8790
+@token = stub-token
+
+### health — the handshake the plugin performs on panel open
+# @name health
+GET {{baseUrl}}/exporter/health
+Authorization: Bearer {{token}}
+?? status == 200
+?? body protocol == 1
+?? body stub isTrue
+?? body connected isBoolean
+?? body verbs isArray
+
+### state — the CLI-side snapshot behind `kwik exporter status --json`
+# @name state
+GET {{baseUrl}}/exporter/state
+Authorization: Bearer {{token}}
+?? status == 200
+?? body protocol == 1
+?? body server.stub isTrue
+?? body server.port == 8790
+?? body panel.connected isBoolean
+?? body queue.pending == 0
+?? body queue.in_flight == 0
