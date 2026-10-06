@@ -20,8 +20,10 @@ import { publishSelectionsHandler } from "../commands/publishSelectionsHandler";
 import { loadSimulatorHandler } from "../commands/simulatorHandlerHandler";
 import { loadUnmergedGroups, unmergeCancelHandler, unmergeHandler } from "../commands/groupsHandler";
 import { validateLayerNamesHandler } from "../commands/validateLayerNames";
+import { newBookHandler, newProjectHandler } from "../commands/newProjectHandler";
+import { getKwikConfig } from "../commands/selectPSDHandler";
 import { readHistory, writeHistory } from "../utils/storage";
-import { entryOrNull, readJson } from "./mailbox";
+import { ensureFolder, entryOrNull, readJson } from "./mailbox";
 import { CATALOG } from "./protocol";
 
 const shell = require("uxp").shell;
@@ -196,12 +198,98 @@ const VERBS: Record<string, Verb> = {
     return { log: [`revealed ${path}`], data: { path } };
   },
 
-  "psd.scan": async (args) => {
+  // The panel's Open button *is* this: choosing a folder scans it and makes it
+  // the working folder. The History tab lists psd folder paths, so the same verb
+  // opens a history entry — which is why it sets the session instead of only
+  // listing.
+  "psd.scan": async (args, session) => {
     const folder = String(args.folder || "");
     const entry = folder ? await entryOrNull(folder) : null;
     if (!entry) throw new Error(`no such folder: ${folder}`);
-    const psds = await scanPsds(entry);
-    return { log: [`${psds.length} psd in ${folder}`], data: { psds } };
+
+    // kwikconfig.json filters the list and ties the folder to its book; that is
+    // how the panel's own selectPSDs and initBookFolder find it too.
+    const config: any = await getKwikConfig(entry);
+    const ignored: string[] = Array.isArray(config && config.ignored)
+      ? config.ignored.map((i: any) => (typeof i === "string" ? i : i && i.name)).filter(Boolean)
+      : [];
+    const psds = (await scanPsds(entry)).filter((p) => ignored.indexOf(p.name) === -1);
+
+    session.psdFolder = entry;
+
+    if (config && config.output && session.root) {
+      const rel = String(config.output);
+      const bookPath = rel.startsWith("/") ? rel : `${session.root}/${rel.replace(/^\/+/, "")}`;
+      const bookFolder = await entryOrNull(bookPath);
+      if (bookFolder) {
+        session.bookFolder = bookFolder;
+        session.book = bookFolder.name;
+      }
+    }
+
+    return {
+      log: [`${psds.length} psd in ${folder}${session.book ? ` (book ${session.book})` : ""}`],
+      data: { psds, book: session.book, ignored },
+    };
+  },
+
+  // Solar2D Project ▸ Select Book, by path instead of a picker. The psd folder
+  // is derived the same way project.open derives it, so one verb is enough to
+  // start exporting.
+  "book.select": async (args, session) => {
+    const path = String(args.path || "");
+    const entry = path ? await entryOrNull(path) : null;
+    if (!entry) throw new Error(`no such book folder: ${path}`);
+
+    session.bookFolder = entry;
+    session.book = entry.name;
+
+    if (session.root) {
+      const psd = await entryOrNull(`${session.root}/Photoshop/${entry.name}`);
+      if (psd) session.psdFolder = psd;
+    }
+
+    return {
+      log: [`selected book ${entry.name}`],
+      data: { book: entry.name, psd_folder: session.psdFolder ? session.psdFolder.nativePath : "" },
+    };
+  },
+
+  // Settings ▸ New Project ▸ Create. The picker lives in the panel, not in the
+  // handler, so a dest path is all it needs — but the handler ends in a modal
+  // alert, which a command cannot dismiss, hence the quiet option.
+  "project.new": async (args, session) => {
+    const dest = String(args.dest || "");
+    if (!dest) throw new Error("project.new requires a dest");
+    const book = String(args.book || "book");
+
+    const folder = await ensureFolder(dest);
+    await newProjectHandler(folder, String(args.orientation || "landscape"), book, args.withSample === true, {
+      notify: false,
+    });
+    await resolveSession(dest, session);
+
+    return { log: [`created ${book} in ${dest}`], data: { root: dest, book } };
+  },
+
+  // Settings ▸ New Book, against the open project.
+  "book.new": async (args, session) => {
+    const name = String(args.name || "");
+    if (!name) throw new Error("book.new requires a name");
+    if (!session.root) throw new Error("book.new needs a project: run project.open first");
+
+    const root = await entryOrNull(session.root);
+    if (!root) throw new Error(`no such project folder: ${session.root}`);
+
+    await newBookHandler(root, name, { notify: false });
+
+    const bookFolder = await entryOrNull(`${session.root}/Solar2D/App/${name}`);
+    if (bookFolder) {
+      session.bookFolder = bookFolder;
+      session.book = name;
+    }
+
+    return { log: [`created book ${name}`], data: { book: name } };
   },
 
   "history.list": async (_args, session) => {
@@ -350,18 +438,17 @@ const GROUP_VERBS: Record<string, Verb> = {
 Object.assign(VERBS, GROUP_VERBS);
 
 /**
- * Not wired, and honest about why.
+ * The verbs that cannot act, and why — empty, and kept so it stays that way.
  *
- * Each of these needs something a command cannot carry. The reasons are checked
- * against the handlers, not assumed: an earlier version of this map claimed the
- * three group verbs needed the panel's tab state, which was simply wrong.
- * `kwik exporter verbs` still lists them — the catalog is the contract.
+ * Every catalog verb now does something. Three were once listed here: the two
+ * `*.new` verbs (their handlers ended in a modal alert a command cannot dismiss)
+ * and `book.select` (it only ever opened a native picker). The alert is optional
+ * now and the picker is the panel's business, so all three act.
+ *
+ * Anything that has to be excluded belongs here with a reason, and
+ * `kwik exporter verbs` will still list it — the catalog is the contract.
  */
-const NOT_WIRED: Record<string, string> = {
-  "project.new": "the panel's handler ends in a modal alert; use kwik new instead",
-  "book.new": "the panel's handler ends in a modal alert; use kwik book new instead",
-  "book.select": "selecting a book opens a native folder picker; open the panel and pick one",
-};
+const NOT_WIRED: Record<string, string> = {};
 
 export function knows(verb: string): boolean {
   return verb in VERBS || verb in NOT_WIRED;

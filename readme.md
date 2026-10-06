@@ -63,14 +63,16 @@ that timeout, so running it would be work nobody is waiting for.
 **Implemented today:** `ping`, `project.status`, `project.open`, `project.show`,
 `psd.scan`, `history.list`, `history.clear`, `simulator.load`, `validate.layers`,
 `safeArea.create`, `export.code`, `export.images`, `export.scenesIndex`,
-`export.selections`, `groups.list`, `groups.unmerge`, `groups.cancel` — run
-`project.open` first, which resolves the book and both folders from the project
-root.
+`export.selections`, `project.new`, `book.new`, `book.select`, `groups.list`,
+`groups.unmerge`, `groups.cancel` — run `project.open` first, which resolves the
+book and both folders from the project root.
 
-**Not wired yet:** `project.new` and `book.new` (their handlers end in a modal
-alert) and `book.select` (a native folder picker). Each fails with a result naming
-the reason, so a caller sees "not implemented" rather than a bare timeout. The
-verb catalog still lists them — the catalog is the contract.
+**All twenty act.** Three needed the panel's own code to cooperate: `newProjectHandler`
+and `newBookHandler` ended in an `alert("Done")`, a modal a command cannot dismiss,
+so they now take `{ notify: false }`; and `book.select` / `psd.scan` take a path
+instead of opening the panel's native picker, setting the working folders the way
+the panel's Open button and History tab do. The panel itself is unchanged — it
+still alerts, and still opens pickers.
 
 ## Protocol stub and tests
 

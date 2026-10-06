@@ -3,7 +3,7 @@ import {copyAll, getFolder} from '../utils/storage';
 import {exportFile} from '../photoshop/exportLayer';
 import {alert, showToast} from "../photoshop/scripts";
 
-export const newProjectHandler = async(distFolder, orientation, bookName, withSample ): Promise<any> =>{
+export const newProjectHandler = async(distFolder, orientation, bookName, withSample, opts: { notify?: boolean } = {} ): Promise<any> =>{
   // Add console logs for debugging
   // console.log("newProjectHandler arguments:");
   // console.log("distFolder:", distFolder);
@@ -67,7 +67,8 @@ export const newProjectHandler = async(distFolder, orientation, bookName, withSa
 
     const appFolder = await getFolder("App", solar2Dist);
     const bookDist = await getFolder(bookName, appFolder);
-    alert("Done")
+    // A command has no one to click OK: the CLI reports the result instead.
+    if (opts.notify !== false) alert("Done")
     return bookDist;
 
   }catch(e){
@@ -87,7 +88,8 @@ export const newProjectHandler = async(distFolder, orientation, bookName, withSa
 
 export const newBookHandler = async (
   projectFolder: any,
-  bookName: string
+  bookName: string,
+  opts: { notify?: boolean } = {}
 ): Promise<any> => {
   const fs = storage.localFileSystem;
   const pluginFolder = await fs.getPluginFolder();
@@ -104,7 +106,7 @@ export const newBookHandler = async (
   const appFolder = await getFolder("App", solar2DFolder);
   const bookDist = await getFolder(bookName, appFolder);
 
-  alert("Done")
+  if (opts.notify !== false) alert("Done")
 
   return bookDist;
 }
