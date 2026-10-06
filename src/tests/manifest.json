@@ -1,0 +1,38 @@
+{
+  "id": "com.adobe.uxp.indesign.command.plugin.starter",
+  "name": "Command Plugin",
+  "version": "1.0.0",
+  "main": "index.js",
+  "host": [
+    {
+      "app": "ID",
+      "minVersion": "18.5.0",
+      "data" : {
+        "apiVersion": 2
+      }
+    }
+  ],
+  "manifestVersion": 5,
+  "entrypoints": [
+    {
+      "type": "command",
+      "id": "importFigma",
+      "label": "Import Figma"
+    },
+    {
+      "type": "command",
+      "id": "showAlert",
+      "label": "showAlert"
+    },
+    {
+      "type": "command",
+      "id": "jest",
+      "label": "Jest Unit Test"
+    }
+
+  ],
+  "requiredPermissions": {
+    "localFileSystem": "fullAccess"
+  }
+
+}

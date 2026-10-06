@@ -1,0 +1,43 @@
+dialog {
+  background-color: #2d2d30 !important;
+  color: #cccccc !important;
+  border: 1px solid #464647 !important;
+}
+
+dialog * {
+  background-color: #2d2d30 !important;
+  color: #cccccc !important;
+}
+
+dialog .aboutDialog,
+dialog .column {
+  background-color: #2d2d30 !important;
+  color: #cccccc !important;
+  padding: 20px;
+}
+
+dialog input[type="radio"] {
+  background-color: #2d2d30 !important;
+  accent-color: #cccccc !important;
+}
+
+dialog input[type="radio"]:checked {
+  background-color: #2d2d30 !important;
+}
+
+dialog footer {
+  margin-top: 20px;
+  display: flex;
+  gap: 10px;
+  background-color: #2d2d30 !important;
+}
+
+dialog sp-heading {
+  color: #cccccc !important;
+  background-color: #2d2d30 !important;
+}
+
+dialog .textField {
+  background-color: #2d2d30 !important;
+  color: #cccccc !important;
+}

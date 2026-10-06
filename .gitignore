@@ -1,0 +1,24 @@
+# --- build output -----------------------------------------------------------
+# webpack output (dist/main.js + icons + kwik/**); the .ccx is packed from this
+dist/
+
+# the packed UXP bundle — a release artifact, ~26 MiB.
+# kwik5-CLI downloads the published copy into a project's UXP/ (D-H), it never
+# builds it, so it stays out of git here the same way.
+*.ccx
+
+# --- dependencies -----------------------------------------------------------
+node_modules/
+
+# --- generated: materialised from kwik5-project-template --------------------
+# plugin/kwik/base-proj/ is a byte-for-byte copy of the sibling template repo,
+# produced by copy_photoshop.sh + copy_solar2d.sh (~67 MiB, 658 files).
+# Re-create it with:
+#   ./copy_photoshop.sh && ./copy_solar2d.sh
+# (override KWIK5_TEMPLATE_DIR / KWIK5_TEMPLATE_SOLAR2D to point elsewhere)
+plugin/kwik/base-proj/
+
+# --- scratch ----------------------------------------------------------------
+patches_backup/
+.DS_Store
+*.log

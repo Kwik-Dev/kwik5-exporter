@@ -1,0 +1,38 @@
+{
+  "compilerOptions": {
+    "sourceMap": true,
+    "target": "es6",
+    "module": "commonjs",
+    "strict": false,
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "baseUrl": "./",
+    // "downlevelIteration": true,
+    "lib": [
+      "es2015", "DOM",
+      "dom.iterable",
+    ],
+    "jsx": "react-jsx",
+    "typeRoots": [
+      //"typings-25.0/types/index.d.ts",
+      "cc-ext-uxp-types/uxp/index.d.ts",
+      "node_modules/@types"
+    ],
+    "types": [
+      "./cc-ext-uxp-types/uxp",
+      //"./typings-25.0/types",
+      // "node_modules/types"
+    ],
+    //   "paths": {
+    //     "*": [
+    //       "./typings-25.0/types/*"
+    //     ]
+    //   }
+  },
+  "exclude": [
+        "src/tests/",
+        "dist/",
+        "plugin/kwik",
+        "node_modules_backup"
+    ]
+}
