@@ -63,14 +63,14 @@ that timeout, so running it would be work nobody is waiting for.
 **Implemented today:** `ping`, `project.status`, `project.open`, `project.show`,
 `psd.scan`, `history.list`, `history.clear`, `simulator.load`, `validate.layers`,
 `safeArea.create`, `export.code`, `export.images`, `export.scenesIndex`,
-`export.selections` — run `project.open` first, which resolves the book and both
-folders from the project root.
+`export.selections`, `groups.list`, `groups.unmerge`, `groups.cancel` — run
+`project.open` first, which resolves the book and both folders from the project
+root.
 
-**Not wired yet** (they need panel state a command cannot carry, e.g. the ticked
-group rows or a native picker): `project.new`, `book.new`, `book.select`,
-`groups.list`, `groups.unmerge`, `groups.cancel`. They fail with a result that
-names the reason, so a caller sees "not implemented" rather than a bare timeout.
-The verb catalog still lists them — the catalog is the contract.
+**Not wired yet:** `project.new` and `book.new` (their handlers end in a modal
+alert) and `book.select` (a native folder picker). Each fails with a result naming
+the reason, so a caller sees "not implemented" rather than a bare timeout. The
+verb catalog still lists them — the catalog is the contract.
 
 ## Protocol stub and tests
 

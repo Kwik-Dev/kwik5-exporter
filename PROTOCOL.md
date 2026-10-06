@@ -70,7 +70,7 @@ is available" means "the plugin heartbeat is fresh"** (§2.4), not "we can reach
 `<project-root>` is the folder `kwik new` created — the one holding `.kwik/project.json`.
 The plugin resolves it from the folder the user selected in the panel (its persisted
 `persistent-project-folder` token), falling back to scanning upward for `.kwik/project.json`.
-Both are plugin-side work; neither exists in `src/` today.
+Both are plugin-side work, implemented in `src/exporter/mailbox.ts` (`resolveProjectRoot`).
 
 ### 2.2 Command file
 
