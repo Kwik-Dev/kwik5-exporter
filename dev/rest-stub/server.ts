@@ -1,27 +1,29 @@
 #!/usr/bin/env bun
 /**
- * dev/rest-stub/server.ts — a dependency-free stand-in for `kwik exporter serve`.
+ * dev/rest-stub/server.ts — stub for PROTOCOL.md v1.
  *
- * It implements PROTOCOL.md v1 with **dummy data**, so the UXP plugin and the
- * CLI can be built and tested in parallel before either talks to Photoshop.
+ * Serves the HTTP API layer (§3) and, with --mailbox, drives a real on-disk
+ * mailbox (§2) through a simulated plugin — so both layers can be exercised with
+ * no Photoshop and no kwik5-CLI.
  *
- *   bun run dev/rest-stub/server.ts            # synthetic plugin, 60 ms latency
- *   bun run dev/rest-stub/server.ts --no-plugin  # manual: /next + /result drive it
- *   bun run dev/rest-stub/server.ts --help
+ *   bun run stub                                   # HTTP API, synthetic plugin
+ *   bun run stub --mailbox /tmp/kwik-exporter      # …and real outbox/inbox files
+ *   bun run stub --help
  *
- * The synthetic plugin makes `POST /exporter/enqueue {wait>0}` resolve by itself
- * (that is what the .http verb tests use). `--no-plugin` turns it off so the
- * plugin-facing half of the protocol can be stepped manually.
+ * The synthetic plugin answers each command itself after --latency ms. With
+ * --mailbox the answer travels through the filesystem instead, which also
+ * exercises the atomic-write and heartbeat paths the real plugin will use.
  *
- * Stub-only fields (`stub`, `server.stub`) are NOT part of PROTOCOL.md and are
- * asserted only by http/05-stub.http.
+ * Stub-only fields (`stub`, `stub.*`, the -stub versions) are NOT part of
+ * PROTOCOL.md and are asserted only by http/05-stub.http.
  */
 
 const PROTOCOL = 1;
 const PLUGIN_VERSION = "0.1.0-stub";
 const PHOTOSHOP_VERSION = "25.9.0";
-const PLUGIN_TTL_MS = 30_000;
-const NEXT_DEFAULT_WAIT_S = 25;
+const HEARTBEAT_FRESH_MS = 30_000;
+const HEARTBEAT_EVERY_MS = 300;
+const WATCH_EVERY_MS = 150;
 const FIRE_AND_FORGET_TTL_MS = 10 * 60_000;
 
 // ---------------------------------------------------------------------------
@@ -31,11 +33,9 @@ const FIRE_AND_FORGET_TTL_MS = 10 * 60_000;
 type Options = {
   port: number;
   host: string;
-  token: string;
   project: string;
+  mailbox: string | null;
   latency: number;
-  synthetic: boolean;
-  discovery: string | null;
   quiet: boolean;
 };
 
@@ -43,11 +43,9 @@ function parseArgs(argv: string[]): Options | null {
   const opts: Options = {
     port: 8790,
     host: "127.0.0.1",
-    token: "",
     project: process.cwd(),
+    mailbox: null,
     latency: 60,
-    synthetic: true,
-    discovery: null,
     quiet: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -56,11 +54,9 @@ function parseArgs(argv: string[]): Options | null {
     switch (a) {
       case "--port": opts.port = Number(next()); break;
       case "--host": opts.host = String(next()); break;
-      case "--token": opts.token = String(next()); break;
       case "--project": opts.project = String(next()); break;
+      case "--mailbox": opts.mailbox = String(next()); break;
       case "--latency": opts.latency = Number(next()); break;
-      case "--discovery": opts.discovery = String(next()); break;
-      case "--no-plugin": opts.synthetic = false; break;
       case "--quiet": opts.quiet = true; break;
       case "-h":
       case "--help": return null;
@@ -71,28 +67,26 @@ function parseArgs(argv: string[]): Options | null {
         }
     }
   }
-  if (!opts.token) opts.token = crypto.randomUUID().replace(/-/g, "");
   return opts;
 }
 
 function usage(): void {
-  console.log(`kwik exporter REST stub — PROTOCOL.md v1
+  console.log(`kwik exporter stub — PROTOCOL.md v1
 
   bun run dev/rest-stub/server.ts [options]
 
-  --port <n>          listen port                     (default 8790)
-  --host <addr>       bind address                    (default 127.0.0.1)
-  --token <s>         bearer token                    (default: random, printed)
-  --project <path>    project root reported by the API (default: cwd)
-  --latency <ms>      synthetic plugin's answer delay  (default 60)
-  --no-plugin         disable the synthetic plugin; drive /next + /result by hand
-  --discovery <path>  also write the .kwik/exporter.json discovery file
+  --port <n>          HTTP API port                    (default 8790)
+  --host <addr>       bind address                     (default 127.0.0.1)
+  --project <path>    project root reported by the API  (default: cwd)
+  --mailbox <dir>     drive a real outbox/inbox mailbox instead of an
+                      in-memory synthetic plugin
+  --latency <ms>      synthetic plugin's answer delay    (default 60)
   --quiet             banner only, no per-request log
 `);
 }
 
 // ---------------------------------------------------------------------------
-// state
+// types
 // ---------------------------------------------------------------------------
 
 type Command = {
@@ -105,89 +99,20 @@ type Command = {
 };
 
 type Result = {
+  protocol: number;
   id: string;
+  verb: string;
   ok: boolean;
+  status: "done" | "error" | "timeout";
+  duration_ms: number;
   log: string[];
   data: Record<string, unknown>;
   error: { code: string; message: string } | null;
+  finishedAt: string;
 };
-
-type InFlight = {
-  command: Command;
-  // null for a fire-and-forget command: nobody is blocked, but the id is still
-  // live, so a plugin result for it is accepted rather than 404'd.
-  resolve: ((r: Result) => void) | null;
-  timer: ReturnType<typeof setTimeout> | null;
-};
-
-type Waiter = (cmd: Command | null) => void;
-
-class State {
-  startedAt = Date.now();
-  seq = 0;
-  queue: Command[] = [];
-  waiters: Waiter[] = [];
-  inflight = new Map<string, InFlight>();
-  /** every id ever issued — ids are single-use (PROTOCOL.md §5.2). */
-  issued = new Set<string>();
-  lastPollAt: number | null = null;
-  completed = 0;
-  requests = 0;
-
-  nextId(): string {
-    return `cmd-${String(++this.seq).padStart(4, "0")}`;
-  }
-
-  serviceable(): boolean {
-    return options.synthetic || this.pluginConnected();
-  }
-
-  pluginConnected(): boolean {
-    return this.lastPollAt !== null && Date.now() - this.lastPollAt < PLUGIN_TTL_MS;
-  }
-
-  wake(): void {
-    const cmd = this.queue.shift();
-    if (cmd === undefined) return;
-    const waiter = this.waiters.shift();
-    if (waiter) waiter(cmd);
-    else this.queue.unshift(cmd); // no waiter: leave it for the next poll
-  }
-
-  // track registers an id as live so that a plugin result for it is accepted.
-  // `resolve` is null for fire-and-forget commands. `ttlMs > 0` reclaims an
-  // entry nothing ever answered; the blocking path owns its own timeout instead.
-  track(command: Command, resolve: ((r: Result) => void) | null, ttlMs: number): InFlight {
-    const timer = ttlMs > 0 ? setTimeout(() => this.inflight.delete(command.id), ttlMs) : null;
-    const flight: InFlight = { command, resolve, timer };
-    this.inflight.set(command.id, flight);
-    return flight;
-  }
-
-  // settle resolves and removes a flight exactly once; returns false if it was
-  // already settled (a duplicate result, or a timeout that won the race).
-  settle(id: string, result: Result): boolean {
-    const flight = this.inflight.get(id);
-    if (!flight) return false;
-    if (flight.timer) clearTimeout(flight.timer);
-    this.inflight.delete(id);
-    this.completed++;
-    flight.resolve?.(result);
-    return true;
-  }
-
-  /** in synthetic mode nothing polls, so the synthetic answer must also dequeue. */
-  dropFromQueue(id: string): void {
-    const i = this.queue.findIndex((c) => c.id === id);
-    if (i >= 0) this.queue.splice(i, 1);
-  }
-}
-
-let options: Options;
-const state = new State();
 
 // ---------------------------------------------------------------------------
-// dummy verb catalog (PROTOCOL.md §6)
+// dummy verb catalog (PROTOCOL.md §5)
 // ---------------------------------------------------------------------------
 
 type VerbFn = (args: Record<string, any>) => { log?: string[]; data: Record<string, unknown> };
@@ -207,10 +132,7 @@ const GROUPS = [
 const BOOK = "book01";
 
 const VERBS: Record<string, VerbFn> = {
-  ping: () => ({
-    log: ["pong"],
-    data: { pong: true, photoshop: PHOTOSHOP_VERSION, documents: 1 },
-  }),
+  ping: () => ({ log: ["pong"], data: { pong: true, photoshop: PHOTOSHOP_VERSION, documents: 1 } }),
 
   "project.status": () => ({
     data: {
@@ -218,7 +140,7 @@ const VERBS: Record<string, VerbFn> = {
       book: BOOK,
       psds: PSDS,
       active_document: "page01.psd",
-      connected: state.pluginConnected(),
+      connected: pluginConnected(),
     },
   }),
 
@@ -232,11 +154,10 @@ const VERBS: Record<string, VerbFn> = {
     data: { root: String(a.dest), book: String(a.book ?? "book") },
   }),
 
-  // `what` is root | book (PROTOCOL.md §6): the panel has no "show psd" action.
+  // `what` is root | book: the panel has no "show psd" action
   "project.show": (a) => {
     const what = String(a.what ?? "root");
-    const path =
-      what === "book" ? `${options.project}/Solar2D/App/${BOOK}` : options.project;
+    const path = what === "book" ? `${options.project}/Solar2D/App/${BOOK}` : options.project;
     return { log: [`revealed ${path}`], data: { path } };
   },
 
@@ -276,15 +197,9 @@ const VERBS: Record<string, VerbFn> = {
     data: { index: "index.lua", main: "main.lua" },
   }),
 
-  // takes no args; the handler renames/moves/fixes and returns void
   "validate.layers": () => ({
     log: ["12 layers checked"],
-    data: {
-      checked: 12,
-      renamed: ["1 - BG"],
-      moved: [],
-      opacity_fixed: 1,
-    },
+    data: { checked: 12, renamed: ["1 - BG"], moved: [], opacity_fixed: 1 },
   }),
 
   "groups.list": () => ({ data: { groups: GROUPS } }),
@@ -297,72 +212,228 @@ const VERBS: Record<string, VerbFn> = {
   // takes no args; 1920x1280 is hard-coded and the layer name follows the document
   "safeArea.create": () => ({
     log: ["created safe area 1920x1280"],
-    data: {
-      name: "Safe Area 1920x1280 Landscape",
-      bounds: { x: 0, y: 0, width: 1920, height: 1280 },
-    },
+    data: { name: "Safe Area 1920x1280 Landscape", bounds: { x: 0, y: 0, width: 1920, height: 1280 } },
   }),
 
-  "simulator.load": (a) => ({
-    log: ["launched Solar2D"],
-    data: { launched: true, path: String(a.path) },
-  }),
+  "simulator.load": (a) => ({ log: ["launched Solar2D"], data: { launched: true, path: String(a.path) } }),
 };
 
-const REQUIRED: Record<string, string[]> = {
-  "project.open": ["root"],
-  "project.new": ["dest"],
-  "book.new": ["name"],
-  "book.select": ["path"],
-  "psd.scan": ["folder"],
-  "groups.unmerge": ["groups"],
-  "groups.cancel": ["groups"],
-  "simulator.load": ["path"],
+/** The §5 catalog as machine-readable metadata for GET /exporter/verbs. */
+const ARG_SPEC: Record<string, { required?: string[]; advisory?: string[]; data: string[]; panel_action: string }> = {
+  ping: { data: ["pong", "photoshop", "documents"], panel_action: "—" },
+  "project.status": { data: ["root", "book", "psds", "active_document", "connected"], panel_action: "—" },
+  "project.open": { required: ["root"], data: ["root", "book", "psds", "history"], panel_action: "Select Folder" },
+  "project.new": { required: ["dest"], data: ["root", "book"], panel_action: "Settings ▸ Create" },
+  "project.show": { data: ["path"], panel_action: "Show Folder" },
+  "book.new": { required: ["name"], data: ["book"], panel_action: "New Book" },
+  "book.select": { required: ["path"], data: ["book"], panel_action: "Select Book" },
+  "psd.scan": { required: ["folder"], data: ["psds"], panel_action: "Select PSD" },
+  "history.list": { data: ["entries", "count"], panel_action: "History tab" },
+  "history.clear": { data: ["entries", "count"], panel_action: "—" },
+  "export.selections": {
+    advisory: ["textRange"],
+    data: ["pages", "images", "thumbnails", "files"],
+    panel_action: "Publish ▸ popup",
+  },
+  "export.code": { advisory: ["psds"], data: ["files"], panel_action: "Export Code" },
+  "export.images": { advisory: ["psds"], data: ["images", "files"], panel_action: "Export Images" },
+  "export.scenesIndex": { data: ["index", "main"], panel_action: "(implied by Publish)" },
+  "validate.layers": { data: ["checked", "renamed", "moved", "opacity_fixed"], panel_action: "Validate Name & Opacity" },
+  "groups.list": { data: ["groups"], panel_action: "Layer Groups ▸ Refresh" },
+  "groups.unmerge": { required: ["groups"], data: ["groups"], panel_action: "Layer Groups ▸ Unmerge" },
+  "groups.cancel": { required: ["groups"], data: ["groups", "removed"], panel_action: "Layer Groups ▸ Cancel" },
+  "safeArea.create": { data: ["name", "bounds"], panel_action: "Tools ▸ Create Safe Area" },
+  "simulator.load": { required: ["path"], data: ["launched", "path"], panel_action: "Load Simulator" },
 };
+
+// ---------------------------------------------------------------------------
+// state
+// ---------------------------------------------------------------------------
+
+let options: Options;
+
+const state = {
+  startedAt: Date.now(),
+  seq: 0,
+  issued: new Set<string>(),
+  results: new Map<string, Result>(),
+  completed: 0,
+  requests: 0,
+  heartbeatAt: Date.now(),
+};
+
+function nextId(): string {
+  return `cmd-${String(++state.seq).padStart(4, "0")}`;
+}
+
+/** §2.4: connected when the heartbeat is fresh. Always fresh in synthetic mode. */
+function pluginConnected(): boolean {
+  if (!options.mailbox) return true;
+  return Date.now() - state.heartbeatAt < HEARTBEAT_FRESH_MS;
+}
+
+function heartbeatAgeS(): number {
+  return Math.round((Date.now() - state.heartbeatAt) / 1000);
+}
+
+// ---------------------------------------------------------------------------
+// mailbox (§2)
+// ---------------------------------------------------------------------------
+
+const paths = {
+  root: "",
+  outbox: "",
+  inbox: "",
+  heartbeat: "",
+};
+
+async function mailboxInit(dir: string): Promise<void> {
+  paths.root = dir;
+  paths.outbox = `${dir}/outbox`;
+  paths.inbox = `${dir}/inbox`;
+  paths.heartbeat = `${dir}/plugin.json`;
+  for (const p of [dir, paths.outbox, paths.inbox]) {
+    await Bun.write(`${p}/.keep`, "");
+  }
+  await writeHeartbeat();
+  startWatcher();
+}
+
+/** atomic: write a temp sibling, then rename (§2.5) */
+async function writeAtomic(path: string, value: unknown): Promise<void> {
+  await Bun.write(`${path}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
+  await Bun.write(path, Bun.file(`${path}.tmp`));
+  await Bun.file(`${path}.tmp`).delete().catch(() => {});
+}
+
+async function writeHeartbeat(): Promise<void> {
+  if (!options.mailbox) return;
+  state.heartbeatAt = Date.now();
+  await writeAtomic(paths.heartbeat, {
+    protocol: PROTOCOL,
+    plugin: PLUGIN_VERSION,
+    photoshop: PHOTOSHOP_VERSION,
+    pid: process.pid,
+    activeDocument: "page01.psd",
+    at: new Date().toISOString(),
+    stub: true,
+  });
+}
+
+async function listJson(dir: string): Promise<string[]> {
+  try {
+    const entries = await Array.fromAsync(new Bun.Glob("*.json").scan(dir));
+    return entries.sort();
+  } catch {
+    return [];
+  }
+}
+
+/** §2.6: how many outbox entries are past their deadline and unanswered. */
+async function staleCount(): Promise<number> {
+  if (!options.mailbox) return 0;
+  const names = await listJson(paths.outbox);
+  let stale = 0;
+  for (const name of names) {
+    const cmd = (await Bun.file(`${paths.outbox}/${name}`).json()) as Command;
+    if (Date.parse(cmd.deadline) < Date.now()) stale++;
+  }
+  return stale;
+}
 
 /**
- * Fields PROTOCOL.md §6 documents as accepted-but-not-honoured. Rejecting them
- * would break a forward-compatible client, so they are allowed and ignored.
+ * The simulated plugin: consumes the oldest outbox entry, writes its result,
+ * deletes the command, and keeps the heartbeat warm (§2.5).
  */
-const ADVISORY: Record<string, string[]> = {
-  "export.selections": ["textRange"],
-  "export.code": ["psds"],
-  "export.images": ["psds"],
-};
-
-// ---------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------
-
-const KNOWN_PATHS = new Set([
-  "/exporter/health",
-  "/exporter/state",
-  "/exporter/next",
-  "/exporter/result",
-  "/exporter/enqueue",
-]);
-
-function nowIso(): string {
-  return new Date().toISOString();
+function startWatcher(): void {
+  setInterval(async () => {
+    try {
+      const names = await listJson(paths.outbox);
+      if (names.length > 0) {
+        const file = `${paths.outbox}/${names[0]}`;
+        const cmd = (await Bun.file(file).json()) as Command;
+        const result = runCommand(cmd);
+        await writeAtomic(`${paths.inbox}/${cmd.id}.result.json`, result);
+        await Bun.file(file).delete();
+        state.completed++;
+        state.results.set(cmd.id, result);
+        setTimeout(() => state.results.delete(cmd.id), FIRE_AND_FORGET_TTL_MS);
+      }
+      await writeHeartbeat();
+    } catch (e) {
+      console.error(`stub: watcher error: ${String(e)}`);
+    }
+  }, WATCH_EVERY_MS);
 }
+
+async function waitForResult(id: string, waitMs: number): Promise<Result | null> {
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    const cached = state.results.get(id);
+    if (cached) return cached;
+    if (options.mailbox) {
+      const file = Bun.file(`${paths.inbox}/${id}.result.json`);
+      if (await file.exists()) {
+        const result = (await file.json()) as Result;
+        state.results.set(id, result);
+        return result;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return state.results.get(id) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// command execution (the stub's "Photoshop work")
+// ---------------------------------------------------------------------------
+
+function runCommand(command: Command, startedAt = Date.now()): Result {
+  const started = startedAt;
+  try {
+    const out = VERBS[command.verb](command.args);
+    return {
+      protocol: PROTOCOL,
+      id: command.id,
+      verb: command.verb,
+      ok: true,
+      status: "done",
+      duration_ms: options.latency || Date.now() - started,
+      log: out.log ?? [],
+      data: out.data ?? {},
+      error: null,
+      finishedAt: new Date().toISOString(),
+    };
+  } catch (e) {
+    return {
+      protocol: PROTOCOL,
+      id: command.id,
+      verb: command.verb,
+      ok: false,
+      status: "error",
+      duration_ms: Date.now() - started,
+      log: [],
+      data: {},
+      error: { code: "plugin_error", message: String((e as Error)?.message ?? e) },
+      finishedAt: new Date().toISOString(),
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+// ---------------------------------------------------------------------------
 
 function err(code: string, message: string, hint?: string, status = 400): Response {
   return Response.json({ protocol: PROTOCOL, error: { code, message, ...(hint ? { hint } : {}) } }, { status });
 }
 
-function authorized(req: Request, url: URL): boolean {
-  const header = req.headers.get("authorization") ?? "";
-  const bearer = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
-  return bearer === options.token || url.searchParams.get("token") === options.token;
-}
-
-function logRequest(req: Request, extra = ""): void {
+function logRequest(req: Request): void {
   if (options.quiet) return;
   state.requests++;
-  console.log(`  ${String(state.requests).padStart(3)} ${req.method} ${new URL(req.url).pathname}${extra}`);
+  console.log(`  ${String(state.requests).padStart(3)} ${req.method} ${new URL(req.url).pathname}`);
 }
 
-/** PROTOCOL.md §3: required in body-carrying requests; /health is exempt. */
 function checkProtocol(body: any): Response | null {
   if (body?.protocol !== PROTOCOL) {
     return err(
@@ -374,142 +445,62 @@ function checkProtocol(body: any): Response | null {
   return null;
 }
 
-function runVerb(verb: string, args: Record<string, any>): { log: string[]; data: Record<string, unknown> } {
-  const out = VERBS[verb](args);
-  return { log: out.log ?? [], data: out.data ?? {} };
-}
-
-function syntheticResult(command: Command): Result {
-  try {
-    const out = runVerb(command.verb, command.args);
-    return { id: command.id, ok: true, log: out.log, data: out.data, error: null };
-  } catch (e) {
-    return {
-      id: command.id,
-      ok: false,
-      log: [],
-      data: {},
-      error: { code: "plugin_error", message: String((e as Error)?.message ?? e) },
-    };
-  }
-}
-
-/** §5.4: `status` is done|error|timeout — never the plugin's internal code. */
-function statusOf(result: Result): "done" | "error" | "timeout" {
-  if (result.ok) return "done";
-  return result.error?.code === "timeout" ? "timeout" : "error";
-}
-
-function resultEnvelope(command: Command, result: Result, durationMs: number): Response {
-  return Response.json({
-    protocol: PROTOCOL,
-    id: result.id,
-    verb: command.verb,
-    ok: result.ok,
-    status: statusOf(result),
-    duration_ms: durationMs,
-    log: result.log,
-    data: result.data,
-    error: result.error,
-  });
-}
-
 // ---------------------------------------------------------------------------
-// routes
+// routes (§3)
 // ---------------------------------------------------------------------------
 
 async function handleHealth(): Promise<Response> {
   return Response.json({
     protocol: PROTOCOL,
-    plugin: PLUGIN_VERSION,
-    photoshop: PHOTOSHOP_VERSION,
+    cli: "0.0.0-stub",
     project: options.project,
-    connected: state.pluginConnected(),
+    transport: options.mailbox ? "file" : "synthetic",
     stub: true,
-    capabilities: ["export", "validate", "groups", "safeArea"],
-    verbs: Object.keys(VERBS),
   });
 }
 
-async function handleState(): Promise<Response> {
+async function handleStatus(): Promise<Response> {
   return Response.json({
     protocol: PROTOCOL,
-    server: {
-      pid: process.pid,
-      port: options.port,
-      startedAt: new Date(state.startedAt).toISOString(),
-      uptime_s: Math.round((Date.now() - state.startedAt) / 1000),
-      stub: true,
-    },
-    photoshop: { running: true, plugin: PLUGIN_VERSION, photoshop: PHOTOSHOP_VERSION },
-    panel: {
-      connected: state.pluginConnected(),
-      last_poll_s_ago: state.lastPollAt ? Math.round((Date.now() - state.lastPollAt) / 1000) : null,
-    },
+    transport: options.mailbox ? "file" : "synthetic",
     project: { root: options.project, book: BOOK, active_document: "page01.psd" },
-    queue: { pending: state.queue.length, in_flight: state.inflight.size, completed: state.completed },
+    plugin: {
+      connected: pluginConnected(),
+      plugin: PLUGIN_VERSION,
+      photoshop: PHOTOSHOP_VERSION,
+      heartbeat_age_s: heartbeatAgeS(),
+    },
+    queue: {
+      outbox: options.mailbox ? (await listJson(paths.outbox)).length : 0,
+      inbox: options.mailbox ? (await listJson(paths.inbox)).length : 0,
+      stale: await staleCount(),
+      completed: state.completed,
+    },
+    photoshop: { running: true },
+    stub: true,
   });
 }
 
-async function handleNext(url: URL): Promise<Response> {
-  state.lastPollAt = Date.now();
-
-  // §5.1: wait defaults to 25 s; 0 means "return immediately"
-  const raw = url.searchParams.get("wait");
-  const waitS = raw === null ? NEXT_DEFAULT_WAIT_S : Number(raw);
-  if (!Number.isFinite(waitS) || waitS < 0) {
-    return err("bad_request", `wait must be a non-negative number, got ${JSON.stringify(raw)}`);
-  }
-  const waitMs = waitS * 1000;
-
-  const immediate = state.queue.shift();
-  if (immediate) return Response.json(immediate, { status: 200 });
-  if (waitMs === 0) return new Response(null, { status: 204 });
-
-  const cmd = await new Promise<Command | null>((resolve) => {
-    const timer = setTimeout(() => {
-      const i = state.waiters.indexOf(waiter);
-      if (i >= 0) state.waiters.splice(i, 1);
-      resolve(null);
-    }, waitMs);
-    const waiter: Waiter = (c) => {
-      clearTimeout(timer);
-      resolve(c);
-    };
-    state.waiters.push(waiter);
+async function handleVerbs(): Promise<Response> {
+  const verbs = Object.keys(VERBS).map((verb) => {
+    const spec = ARG_SPEC[verb];
+    const args: Record<string, unknown> = {};
+    for (const a of spec.required ?? []) args[a] = { type: "any", required: true };
+    for (const a of spec.advisory ?? []) args[a] = { type: "any", required: false, advisory: true };
+    return { verb, args, data: spec.data, panel_action: spec.panel_action };
   });
-
-  if (!cmd) return new Response(null, { status: 204 });
-  return Response.json(cmd, { status: 200 });
+  return Response.json({ protocol: PROTOCOL, verbs });
 }
 
-async function handleResult(req: Request): Promise<Response> {
-  let body: any;
-  try {
-    body = await req.json();
-  } catch {
-    return err("bad_request", "body is not valid JSON");
+async function handleResult(url: URL): Promise<Response> {
+  const id = url.pathname.slice("/exporter/result/".length);
+  if (!id) return err("bad_request", "result requires an id");
+  const result = state.results.get(id);
+  if (!result) {
+    return err("unknown_id", `no stored result for ${id}`, "results are reaped after they are read", 404);
   }
-  const mismatch = checkProtocol(body);
-  if (mismatch) return mismatch;
-
-  const id = String(body?.id ?? "");
-  if (!id) return err("bad_request", "result is missing `id`");
-  if (!state.inflight.has(id)) {
-    return err("unknown_id", `no live command with id ${id}`, "ids are single-use", 404);
-  }
-
-  const accepted = state.settle(id, {
-    id,
-    ok: body.ok !== false,
-    log: Array.isArray(body.log) ? body.log.map(String) : [],
-    data: body.data ?? {},
-    error: body.error ?? null,
-  });
-  if (!accepted) {
-    return err("unknown_id", `command ${id} was already answered`, "ids are single-use", 404);
-  }
-  return Response.json({ protocol: PROTOCOL, id, accepted: true });
+  state.results.delete(id);
+  return Response.json(result);
 }
 
 async function handleEnqueue(req: Request): Promise<Response> {
@@ -532,13 +523,11 @@ async function handleEnqueue(req: Request): Promise<Response> {
   if (typeof args !== "object" || args === null || Array.isArray(args)) {
     return err("bad_request", "`args` must be an object");
   }
-  for (const field of REQUIRED[verb] ?? []) {
+  for (const field of ARG_SPEC[verb].required ?? []) {
     if (args[field] === undefined || args[field] === null) {
       return err("bad_request", `${verb} requires args.${field}`);
     }
   }
-  // ADVISORY fields are allowed and ignored by design (PROTOCOL.md §6).
-  void ADVISORY;
 
   const rawWait = body.wait;
   const wait = rawWait === undefined || rawWait === null ? 0 : Number(rawWait);
@@ -546,61 +535,66 @@ async function handleEnqueue(req: Request): Promise<Response> {
     return err("bad_request", `wait must be a non-negative number, got ${JSON.stringify(rawWait)}`);
   }
 
-  const id = body.id ? String(body.id) : state.nextId();
+  const id = body.id ? String(body.id) : nextId();
   if (state.issued.has(id)) {
-    return err("bad_request", `id ${id} was already issued`, "ids are single-use (PROTOCOL.md §5.2)");
+    return err("bad_request", `id ${id} was already issued`, "ids are single-use");
   }
   state.issued.add(id);
 
-  const deadline = new Date(Date.now() + wait * 1000).toISOString();
-  const command: Command = { protocol: PROTOCOL, id, verb, args, enqueuedAt: nowIso(), deadline };
+  const command: Command = {
+    protocol: PROTOCOL,
+    id,
+    verb,
+    args,
+    enqueuedAt: new Date().toISOString(),
+    deadline: new Date(Date.now() + wait * 1000).toISOString(),
+  };
 
-  // fire and forget — the plugin picks it up when it polls next
+  // fire and forget: the command is written and left for the plugin
   if (wait === 0) {
-    state.track(command, null, FIRE_AND_FORGET_TTL_MS);
-    state.queue.push(command);
-    state.wake();
-    if (options.synthetic) scheduleSynthetic(command);
+    if (options.mailbox) await writeAtomic(`${paths.outbox}/${id}.json`, command);
+    else {
+      state.results.set(id, runCommand(command));
+      setTimeout(() => state.results.delete(id), FIRE_AND_FORGET_TTL_MS);
+    }
     return Response.json({ protocol: PROTOCOL, id, verb, status: "queued" }, { status: 202 });
   }
 
   // nothing can service it: fail fast instead of holding the caller for `wait`
-  if (!state.serviceable()) {
+  if (!pluginConnected()) {
     return err(
       "no_plugin",
       "no exporter plugin is connected",
-      "open Photoshop and the Kwik Exporter panel, or start the stub with the synthetic plugin",
+      "open Photoshop and the Kwik Exporter panel (its heartbeat is stale), or drop --mailbox on the stub",
       409,
     );
   }
 
-  const result = await new Promise<Result>((resolve) => {
-    const flight = state.track(command, resolve, 0);
-    flight.timer = setTimeout(() => {
-      state.inflight.delete(id);
-      resolve({
-        id,
-        ok: false,
-        log: [],
-        data: {},
-        error: { code: "timeout", message: `the plugin did not answer within ${wait}s` },
-      });
-    }, wait * 1000);
-    state.queue.push(command);
-    state.wake();
-    if (options.synthetic) scheduleSynthetic(command);
-  });
+  const command2 = { ...command, deadline: new Date(Date.now() + wait * 1000).toISOString() };
+  if (options.mailbox) {
+    await writeAtomic(`${paths.outbox}/${id}.json`, command2);
+  } else {
+    setTimeout(() => {
+      state.completed++;
+      state.results.set(id, runCommand(command2));
+    }, options.latency);
+  }
 
-  return resultEnvelope(command, result, Date.now() - Date.parse(command.enqueuedAt));
-}
-
-function scheduleSynthetic(command: Command): void {
-  setTimeout(() => {
-    if (!state.inflight.has(command.id)) return; // a real client raced us, or it timed out
-    // synthetic mode has no poller, so the answer must also leave the queue
-    state.dropFromQueue(command.id);
-    state.settle(command.id, syntheticResult(command));
-  }, options.latency);
+  const result = await waitForResult(id, wait * 1000);
+  if (!result) {
+    return Response.json({
+      protocol: PROTOCOL,
+      id,
+      verb,
+      ok: false,
+      status: "timeout",
+      duration_ms: wait * 1000,
+      log: [],
+      data: {},
+      error: { code: "timeout", message: `the plugin did not answer within ${wait}s` },
+    });
+  }
+  return Response.json(result);
 }
 
 // ---------------------------------------------------------------------------
@@ -614,6 +608,7 @@ async function main(): Promise<void> {
     process.exit(0);
   }
   options = parsed;
+  if (options.mailbox) await mailboxInit(options.mailbox);
 
   const server = Bun.serve({
     hostname: options.host,
@@ -624,53 +619,26 @@ async function main(): Promise<void> {
       if (!url.pathname.startsWith("/exporter/")) {
         return err("unknown_path", `no such path ${url.pathname}`, "endpoints live under /exporter/", 404);
       }
-      if (!authorized(req, url)) {
-        return err("unauthorized", "missing or wrong token", "Authorization: Bearer <token>", 401);
-      }
       logRequest(req);
 
-      if (!KNOWN_PATHS.has(url.pathname)) {
-        return err("unknown_path", `no such path ${url.pathname}`, "endpoints live under /exporter/", 404);
-      }
-
       if (url.pathname === "/exporter/health" && req.method === "GET") return handleHealth();
-      if (url.pathname === "/exporter/state" && req.method === "GET") return handleState();
-      if (url.pathname === "/exporter/next" && req.method === "GET") return handleNext(url);
-      if (url.pathname === "/exporter/result" && req.method === "POST") return handleResult(req);
+      if (url.pathname === "/exporter/status" && req.method === "GET") return handleStatus();
+      if (url.pathname === "/exporter/verbs" && req.method === "GET") return handleVerbs();
       if (url.pathname === "/exporter/enqueue" && req.method === "POST") return handleEnqueue(req);
-      return err("method_not_allowed", `${req.method} ${url.pathname}`, undefined, 405);
+      if (url.pathname.startsWith("/exporter/result/") && req.method === "GET") return handleResult(url);
+
+      if (["/exporter/health", "/exporter/status", "/exporter/verbs", "/exporter/enqueue"].includes(url.pathname)) {
+        return err("method_not_allowed", `${req.method} ${url.pathname}`, undefined, 405);
+      }
+      return err("unknown_path", `no such path ${url.pathname}`, "endpoints live under /exporter/", 404);
     },
   });
 
-  const mode = options.synthetic ? `synthetic plugin, ${options.latency} ms` : "manual (/next + /result)";
-  console.log(`kwik exporter REST stub — protocol v1 (${mode})`);
+  console.log(`kwik exporter stub — protocol v1 (${options.mailbox ? `mailbox ${options.mailbox}` : "synthetic plugin"})`);
   console.log(`  listen   http://${options.host}:${server.port}`);
-  console.log(`  token    ${options.token}`);
   console.log(`  project  ${options.project}`);
   console.log(`  verbs    ${Object.keys(VERBS).length}`);
-  if (options.discovery) {
-    const payload = {
-      protocol: PROTOCOL,
-      host: options.host,
-      port: server.port,
-      token: options.token,
-      pid: process.pid,
-      project: options.project,
-      startedAt: new Date(state.startedAt).toISOString(),
-    };
-    await Bun.write(options.discovery, `${JSON.stringify(payload, null, 2)}\n`);
-    console.log(`  wrote    ${options.discovery}`);
-  }
-
-  const shutdown = async () => {
-    if (options.discovery && (await Bun.file(options.discovery).exists())) {
-      await Bun.file(options.discovery).delete();
-    }
-    server.stop(true);
-    process.exit(0);
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  if (!options.mailbox) console.log(`  latency  ${options.latency} ms`);
 }
 
 main();

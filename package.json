@@ -8,8 +8,7 @@
     "prod": "webpack --config webpack.prod.js",
     "postinstall": "patch-package",
     "stub": "bun run dev/rest-stub/server.ts",
-    "stub:manual": "bun run dev/rest-stub/server.ts --no-plugin",
-    "test:http": "dev/rest-stub/run-tests.sh"
+    "stub:mailbox": "bun run dev/rest-stub/server.ts --mailbox .kwik-exporter-stub"
   },
   "license": "none",
   "private": true,
