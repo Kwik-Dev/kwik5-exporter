@@ -68,6 +68,12 @@ in `localStorage` under `kwik-exporter-root` (including a root set by
 `project.open`). A reload therefore needs no re-opening, and the CLI keeps working
 with the panel closed — which is the point of a mailbox.
 
+**Which root wins after a reload.** `plugin.create()` resumes the remembered
+root; if the panel re-mounts, its own chosen folder takes over. That is
+deliberate: the picker is the user's selection and the panel must stay the source
+of truth for what it displays, so `project.open` moves the session rather than
+changing a preference. Keep the panel on the root you want to work on.
+
 **Mind the 300 ms budget.** From manifest v5, `panels.create`, `panels.show` and
 `panels.hide` have a 300 ms timeout, so the resume is fire-and-forget: never
 awaited inside a lifecycle hook.
