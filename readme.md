@@ -33,6 +33,39 @@ The copy scripts read a sibling checkout of `kwik5-project-template`
 Load `dist/` with the Adobe UXP Developer Tool (or pack a `.ccx` and double-click
 it), then open **Window ▸ Extensions (legacy) ▸ Kwik Exporter**.
 
+## Driving the panel from the CLI (the mailbox)
+
+`kwik5-CLI`'s `kwik exporter …` commands drive this panel through a **mailbox**:
+the CLI writes a command file into the open project's `.kwik/exporter/outbox/`
+and the panel answers in `inbox/`. No socket, no port, no network permission —
+a UXP plugin cannot listen, and a directory needs no permission at all. The wire
+contract is [`PROTOCOL.md`](./PROTOCOL.md).
+
+`src/exporter/` implements the panel's half:
+
+| File | What it does |
+|---|---|
+| `protocol.ts` | the pure decision logic (envelope, command selection, id rule) — no UXP imports, so it is tested headlessly |
+| `mailbox.ts` | the file I/O: temp-file-then-rename writes, reading the outbox, the heartbeat |
+| `verbs.ts` | what each verb does, adapted onto the panel's existing handlers |
+| `client.ts` | the two timers: heartbeat every 1 s, poll every 500 ms |
+
+It starts when the panel knows its project folder (`src/App.tsx`) and stops on
+unmount. A command past its deadline is skipped: the CLI has already reported
+that timeout, so running it would be work nobody is waiting for.
+
+**Implemented today:** `ping`, `project.status`, `project.open`, `project.show`,
+`psd.scan`, `history.list`, `history.clear`, `simulator.load`, `validate.layers`,
+`safeArea.create`, `export.code`, `export.images`, `export.scenesIndex`,
+`export.selections` — run `project.open` first, which resolves the book and both
+folders from the project root.
+
+**Not wired yet** (they need panel state a command cannot carry, e.g. the ticked
+group rows or a native picker): `project.new`, `book.new`, `book.select`,
+`groups.list`, `groups.unmerge`, `groups.cancel`. They fail with a result that
+names the reason, so a caller sees "not implemented" rather than a bare timeout.
+The verb catalog still lists them — the catalog is the contract.
+
 ## Protocol stub and tests
 
 The REST transport between the panel and `kwik5-CLI` (`kwik exporter …`) is
@@ -40,9 +73,9 @@ specified in [`PROTOCOL.md`](./PROTOCOL.md). A stub implementing it with dummy
 data runs the contract offline — no Photoshop, no CLI:
 
 ```bash
-bun run stub                # synthetic plugin, answers enqueues itself
-bun run stub:manual         # drive /next + /result by hand
-bun run test:http           # the whole .http suite, fresh stub per mode
+bun run stub            # serves the HTTP API layer against a simulated mailbox
+bun run stub --mailbox /tmp/kwik-mb   # or drive a real outbox/inbox
+bun run test:exporter   # the panel's pure protocol logic (headless, bun test)
 ```
 
 See [`dev/rest-stub/README.md`](./dev/rest-stub/README.md) for what is and is not

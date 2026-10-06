@@ -32,6 +32,7 @@ import { GroupsTable} from './components/GroupsTable'
 import { unmergeHandler, unmergeCancelHandler, initListener as groupsInit, loadUnmergedGroups } from './commands/groupsHandler'
 
 import {readHistory,writeHistory, getFolder} from './utils/storage'
+import { start as startExporter, stop as stopExporter } from './exporter'
 
 //import { SortSampleApp } from './components/SortSampleApp';
 
@@ -540,6 +541,22 @@ const publishAssets = async (event) =>{
     init()
     // $e2e.set({"init":init, "psds":null});
   }, []); // [props.files, props.selected]
+
+  // The exporter client polls whichever project folder the panel is on, so the
+  // CLI can drive this panel without the user clicking anything (kwik5-CLI
+  // SPEC section 28, PROTOCOL.md section 2). It lives here rather than in
+  // main.js because it needs the resolved project folder, and it is stopped on
+  // unmount so two panels never race for one command.
+  const exporterRoot = projectFolder && projectFolder.nativePath;
+  useEffect(() => {
+    if (!exporterRoot) return;
+    startExporter(exporterRoot, {
+      onCommand: (verb, id) => console.log("exporter: running", verb, id),
+      onResult: (verb, ok, message) =>
+        showToastLocal(`${verb} ${ok ? 'done' : 'failed'}${ok || !message ? '' : ': ' + message}`),
+    }).catch((e) => console.warn("exporter: cannot start the client", e));
+    return () => stopExporter();
+  }, [exporterRoot]);
 
 
   // useEffect(() => {

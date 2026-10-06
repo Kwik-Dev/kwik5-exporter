@@ -20,6 +20,9 @@ node_modules/
 # `npm run build` fails loudly via scripts/check-base-proj.mjs if it is absent.
 plugin/kwik/base-proj/
 
+# the mailbox the `stub:mailbox` script drives, inside the repo
+.kwik-exporter-stub/
+
 # --- scratch ----------------------------------------------------------------
 # NOTE: patches/ IS tracked — react-uxp-spectrum+0.1.10.patch is required by the
 # build and applied by the postinstall hook. patches_backup/ is only the stale

@@ -1,0 +1,189 @@
+/**
+ * dev/exporter-tests/protocol.test.ts — the pure half of the mailbox client.
+ *
+ * protocol.ts deliberately imports nothing from UXP, so these run headless:
+ *   bun run test:exporter
+ *
+ * Anything that touches Photoshop lives in verbs.ts and is covered by the manual
+ * round trip instead (docs/EXPORTER.md in kwik5-CLI, step 8).
+ */
+
+import { describe, expect, test } from "bun:test";
+import {
+  CATALOG,
+  ID_PATTERN,
+  PROTOCOL,
+  errorResult,
+  heartbeatPayload,
+  isUsable,
+  mailboxPaths,
+  okResult,
+  resultFileName,
+  selectNext,
+} from "../../src/exporter/protocol";
+
+const command = (over: Record<string, unknown> = {}) => ({
+  protocol: PROTOCOL,
+  id: "cmd-abc123",
+  verb: "ping",
+  args: {},
+  enqueuedAt: "2026-10-06T10:00:00Z",
+  deadline: "2026-10-06T10:10:00Z",
+  ...over,
+});
+
+describe("the mailbox layout", () => {
+  // Literals, not a round trip through the same helper: PROTOCOL.md §2.1 binds
+  // these names, and the CLI derives its side independently.
+  test("is the documented one", () => {
+    expect(mailboxPaths("/tmp/Book")).toEqual({
+      dir: "/tmp/Book/.kwik/exporter",
+      outbox: "/tmp/Book/.kwik/exporter/outbox",
+      inbox: "/tmp/Book/.kwik/exporter/inbox",
+      heartbeat: "/tmp/Book/.kwik/exporter/plugin.json",
+    });
+  });
+
+  test("tolerates a trailing separator", () => {
+    expect(mailboxPaths("/tmp/Book/").dir).toBe("/tmp/Book/.kwik/exporter");
+  });
+
+  test("names a result after its id", () => {
+    expect(resultFileName("cmd-abc123")).toBe("cmd-abc123.result.json");
+  });
+});
+
+describe("an id", () => {
+  test("accepts what the CLI issues", () => {
+    for (const id of ["cmd-abc123", "cmd-1", "used-once", "demo-async-1", "a"]) {
+      expect(ID_PATTERN.test(id)).toBe(true);
+    }
+  });
+
+  // The id is a file name, so these are the ones that would escape the mailbox.
+  test("refuses a path or a dot segment", () => {
+    for (const id of ["../project", "..", ".", "", "-lead", "a/b", "a\\b", "x".repeat(65)]) {
+      expect(ID_PATTERN.test(id)).toBe(false);
+    }
+  });
+});
+
+describe("isUsable", () => {
+  test("accepts a well-formed, unexpired command", () => {
+    expect(isUsable(command(), Date.parse("2026-10-06T10:00:01Z"))).toBe(true);
+  });
+
+  test("refuses another protocol version rather than mis-executing it", () => {
+    expect(isUsable(command({ protocol: PROTOCOL + 1 }))).toBe(false);
+  });
+
+  test("refuses an id that would escape the mailbox", () => {
+    expect(isUsable(command({ id: "../../project.json" }))).toBe(false);
+  });
+
+  test("refuses a command past its deadline", () => {
+    // The CLI has already reported a timeout for this one, so running it would
+    // be work nobody is waiting for.
+    expect(isUsable(command(), Date.parse("2026-10-06T10:10:01Z"))).toBe(false);
+  });
+
+  test("refuses junk", () => {
+    for (const value of [null, undefined, 42, "cmd", {}, { protocol: PROTOCOL }]) {
+      expect(isUsable(value)).toBe(false);
+    }
+  });
+});
+
+describe("selectNext", () => {
+  const now = Date.parse("2026-10-06T10:00:00Z");
+
+  test("picks the oldest command, not the first file name", () => {
+    const next = selectNext(
+      [
+        command({ id: "cmd-zzz", enqueuedAt: "2026-10-06T09:59:30Z" }),
+        command({ id: "cmd-aaa", enqueuedAt: "2026-10-06T09:59:00Z" }),
+      ],
+      now,
+    );
+    expect(next?.id).toBe("cmd-aaa");
+  });
+
+  test("skips expired and foreign commands", () => {
+    const next = selectNext(
+      [
+        command({ id: "cmd-old", deadline: "2026-10-06T09:00:00Z" }),
+        command({ id: "cmd-other", protocol: PROTOCOL + 1 }),
+        command({ id: "cmd-live", enqueuedAt: "2026-10-06T09:59:00Z" }),
+      ],
+      now,
+    );
+    expect(next?.id).toBe("cmd-live");
+  });
+
+  test("returns null when there is nothing to do", () => {
+    expect(selectNext([], now)).toBeNull();
+    expect(selectNext([command({ deadline: "2026-10-06T09:00:00Z" })], now)).toBeNull();
+  });
+
+  test("sorts an unreadable stamp last, so it cannot jump the queue", () => {
+    const next = selectNext(
+      [command({ id: "cmd-broken", enqueuedAt: "not a date" }), command({ id: "cmd-good" })],
+      now,
+    );
+    expect(next?.id).toBe("cmd-good");
+  });
+});
+
+describe("the verb catalog", () => {
+  // The list both repos must agree on (PROTOCOL.md §5). If the CLI grows a verb,
+  // this literal is the thing that fails, and verbs.ts reports the same gap in
+  // the panel's console at startup.
+  test("is exactly the twenty documented verbs", () => {
+    expect([...CATALOG].sort()).toEqual([
+      "book.new", "book.select", "export.code", "export.images", "export.scenesIndex",
+      "export.selections", "groups.cancel", "groups.list", "groups.unmerge",
+      "history.clear", "history.list", "ping", "project.new", "project.open",
+      "project.show", "project.status", "psd.scan", "safeArea.create",
+      "simulator.load", "validate.layers",
+    ]);
+    expect(CATALOG.length).toBe(20);
+  });
+
+  test("has no duplicates", () => {
+    expect(new Set(CATALOG).size).toBe(CATALOG.length);
+  });
+});
+
+describe("the result envelope", () => {
+  test("a completed verb carries the §4.2 fields", () => {
+    const result = okResult(command(), ["done"], { pong: true });
+    expect(result.protocol).toBe(PROTOCOL);
+    expect(result.id).toBe("cmd-abc123");
+    expect(result.verb).toBe("ping");
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe("done");
+    expect(result.error).toBeNull();
+    expect(result.log).toEqual(["done"]);
+    expect(result.data).toEqual({ pong: true });
+    expect(Date.parse(result.finishedAt)).not.toBeNaN();
+  });
+
+  // A failure is a result, not a missing file: the caller must see the message
+  // rather than waiting for its deadline.
+  test("a failed verb is a result, with the panel's message", () => {
+    const result = errorResult(command(), "Photoshop said no");
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe("error");
+    expect(result.error).toEqual({ code: "plugin_error", message: "Photoshop said no" });
+  });
+});
+
+describe("the heartbeat", () => {
+  test("carries the protocol and a parseable stamp", () => {
+    const beat = heartbeatPayload("0.1.0", "25.9.0", "page01.psd");
+    expect(beat.protocol).toBe(PROTOCOL);
+    expect(beat.plugin).toBe("0.1.0");
+    expect(beat.activeDocument).toBe("page01.psd");
+    expect(Date.parse(String(beat.at))).not.toBeNaN();
+  });
+});
