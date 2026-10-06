@@ -12,13 +12,17 @@
  * The synthetic plugin makes `POST /exporter/enqueue {wait>0}` resolve by itself
  * (that is what the .http verb tests use). `--no-plugin` turns it off so the
  * plugin-facing half of the protocol can be stepped manually.
+ *
+ * Stub-only fields (`stub`, `server.stub`) are NOT part of PROTOCOL.md and are
+ * asserted only by http/05-stub.http.
  */
 
 const PROTOCOL = 1;
-const PLUGIN_VERSION = "0.2.0-stub";
+const PLUGIN_VERSION = "0.1.0-stub";
 const PHOTOSHOP_VERSION = "25.9.0";
 const PLUGIN_TTL_MS = 30_000;
-const DEFAULT_WAIT_S = 25;
+const NEXT_DEFAULT_WAIT_S = 25;
+const FIRE_AND_FORGET_TTL_MS = 10 * 60_000;
 
 // ---------------------------------------------------------------------------
 // args
@@ -111,7 +115,7 @@ type Result = {
 type InFlight = {
   command: Command;
   // null for a fire-and-forget command: nobody is blocked, but the id is still
-  // valid, so a plugin result for it is accepted rather than 404'd.
+  // live, so a plugin result for it is accepted rather than 404'd.
   resolve: ((r: Result) => void) | null;
   timer: ReturnType<typeof setTimeout> | null;
 };
@@ -124,6 +128,8 @@ class State {
   queue: Command[] = [];
   waiters: Waiter[] = [];
   inflight = new Map<string, InFlight>();
+  /** every id ever issued — ids are single-use (PROTOCOL.md §5.2). */
+  issued = new Set<string>();
   lastPollAt: number | null = null;
   completed = 0;
   requests = 0;
@@ -148,14 +154,32 @@ class State {
     else this.queue.unshift(cmd); // no waiter: leave it for the next poll
   }
 
-  // track registers an id as issued so that a plugin result for it is accepted.
-  // `resolve` is null for fire-and-forget commands; `ttlMs` reclaims an entry
-  // nothing ever answered.
+  // track registers an id as live so that a plugin result for it is accepted.
+  // `resolve` is null for fire-and-forget commands. `ttlMs > 0` reclaims an
+  // entry nothing ever answered; the blocking path owns its own timeout instead.
   track(command: Command, resolve: ((r: Result) => void) | null, ttlMs: number): InFlight {
-    const timer = setTimeout(() => this.inflight.delete(command.id), ttlMs);
+    const timer = ttlMs > 0 ? setTimeout(() => this.inflight.delete(command.id), ttlMs) : null;
     const flight: InFlight = { command, resolve, timer };
     this.inflight.set(command.id, flight);
     return flight;
+  }
+
+  // settle resolves and removes a flight exactly once; returns false if it was
+  // already settled (a duplicate result, or a timeout that won the race).
+  settle(id: string, result: Result): boolean {
+    const flight = this.inflight.get(id);
+    if (!flight) return false;
+    if (flight.timer) clearTimeout(flight.timer);
+    this.inflight.delete(id);
+    this.completed++;
+    flight.resolve?.(result);
+    return true;
+  }
+
+  /** in synthetic mode nothing polls, so the synthetic answer must also dequeue. */
+  dropFromQueue(id: string): void {
+    const i = this.queue.findIndex((c) => c.id === id);
+    if (i >= 0) this.queue.splice(i, 1);
   }
 }
 
@@ -169,9 +193,9 @@ const state = new State();
 type VerbFn = (args: Record<string, any>) => { log?: string[]; data: Record<string, unknown> };
 
 const PSDS = [
-  { name: "page01.psd", alias: "page01", selected: true },
-  { name: "page02.psd", alias: "page02", selected: false },
-  { name: "page03.psd", alias: "page03", selected: false },
+  { name: "page01.psd", alias: "page01" },
+  { name: "page02.psd", alias: "page02" },
+  { name: "page03.psd", alias: "page03" },
 ];
 
 const GROUPS = [
@@ -179,6 +203,8 @@ const GROUPS = [
   { name: "GroupA.SubA", parent: "GroupA", selected: true },
   { name: "GroupB", parent: "", selected: false },
 ];
+
+const BOOK = "book01";
 
 const VERBS: Record<string, VerbFn> = {
   ping: () => ({
@@ -189,7 +215,7 @@ const VERBS: Record<string, VerbFn> = {
   "project.status": () => ({
     data: {
       root: options.project,
-      book: "book01",
+      book: BOOK,
       psds: PSDS,
       active_document: "page01.psd",
       connected: state.pluginConnected(),
@@ -198,7 +224,7 @@ const VERBS: Record<string, VerbFn> = {
 
   "project.open": (a) => ({
     log: [`opened ${a.root}`],
-    data: { root: String(a.root), book: "book01", psds: PSDS, history: [options.project] },
+    data: { root: String(a.root), book: BOOK, psds: PSDS, history: [options.project] },
   }),
 
   "project.new": (a) => ({
@@ -206,23 +232,27 @@ const VERBS: Record<string, VerbFn> = {
     data: { root: String(a.dest), book: String(a.book ?? "book") },
   }),
 
+  // `what` is root | book (PROTOCOL.md §6): the panel has no "show psd" action.
   "project.show": (a) => {
     const what = String(a.what ?? "root");
     const path =
-      what === "book"
-        ? `${options.project}/Solar2D/App/book01`
-        : what === "psd"
-          ? `${options.project}/Photoshop/book01`
-          : options.project;
+      what === "book" ? `${options.project}/Solar2D/App/${BOOK}` : options.project;
     return { log: [`revealed ${path}`], data: { path } };
   },
 
   "book.new": (a) => ({ log: [`created book ${a.name}`], data: { book: String(a.name) } }),
-  "book.select": (a) => ({ log: [`selected ${a.path}`], data: { book: String(a.path) } }),
+
+  // returns the book id, not the path — same shape as book.new / project.open
+  "book.select": (a) => {
+    const path = String(a.path);
+    const book = path.split("/").filter(Boolean).pop() ?? path;
+    return { log: [`selected ${path}`], data: { book } };
+  },
+
   "psd.scan": (a) => ({ log: [`${PSDS.length} psd in ${a.folder}`], data: { psds: PSDS } }),
 
-  "history.list": () => ({ data: { entries: [options.project] } }),
-  "history.clear": () => ({ log: ["history cleared"], data: { entries: [] } }),
+  "history.list": () => ({ data: { entries: [options.project], count: 1 } }),
+  "history.clear": () => ({ log: ["history cleared"], data: { entries: [], count: 0 } }),
 
   "export.selections": (a) => ({
     log: ["page01.psd: 12 layers", "wrote assets/images/page01/…"],
@@ -238,7 +268,7 @@ const VERBS: Record<string, VerbFn> = {
     data: { files: ["components/page01/index.lua", "components/page01/layers/bg.lua"] },
   }),
   "export.images": (a) => ({
-    log: [`${a.selectionOnly ? "selection only" : "all layers"}`],
+    log: [a.selectionOnly ? "selection only" : "all layers"],
     data: { images: a.selectionOnly ? 1 : 12, files: ["assets/images/page01/bg.png"] },
   }),
   "export.scenesIndex": () => ({
@@ -246,11 +276,14 @@ const VERBS: Record<string, VerbFn> = {
     data: { index: "index.lua", main: "main.lua" },
   }),
 
+  // takes no args; the handler renames/moves/fixes and returns void
   "validate.layers": () => ({
-    log: ["12 layers checked, 1 issue"],
+    log: ["12 layers checked"],
     data: {
       checked: 12,
-      issues: [{ layer: "1 - BG", kind: "name", message: "layer names must be unique and lowercase" }],
+      renamed: ["1 - BG"],
+      moved: [],
+      opacity_fixed: 1,
     },
   }),
 
@@ -261,14 +294,18 @@ const VERBS: Record<string, VerbFn> = {
     data: { groups: [], removed: (a.groups ?? []).length },
   }),
 
-  "safeArea.create": (a) => ({
-    log: [`created safe area ${a.width ?? 1920}x${a.height ?? 1280}`],
-    data: { name: "__safe_area", bounds: { x: 0, y: 0, width: a.width ?? 1920, height: a.height ?? 1280 } },
+  // takes no args; 1920x1280 is hard-coded and the layer name follows the document
+  "safeArea.create": () => ({
+    log: ["created safe area 1920x1280"],
+    data: {
+      name: "Safe Area 1920x1280 Landscape",
+      bounds: { x: 0, y: 0, width: 1920, height: 1280 },
+    },
   }),
 
   "simulator.load": (a) => ({
     log: ["launched Solar2D"],
-    data: { launched: true, path: String(a.path ?? `${options.project}/Solar2D`) },
+    data: { launched: true, path: String(a.path) },
   }),
 };
 
@@ -280,11 +317,30 @@ const REQUIRED: Record<string, string[]> = {
   "psd.scan": ["folder"],
   "groups.unmerge": ["groups"],
   "groups.cancel": ["groups"],
+  "simulator.load": ["path"],
+};
+
+/**
+ * Fields PROTOCOL.md §6 documents as accepted-but-not-honoured. Rejecting them
+ * would break a forward-compatible client, so they are allowed and ignored.
+ */
+const ADVISORY: Record<string, string[]> = {
+  "export.selections": ["textRange"],
+  "export.code": ["psds"],
+  "export.images": ["psds"],
 };
 
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
+
+const KNOWN_PATHS = new Set([
+  "/exporter/health",
+  "/exporter/state",
+  "/exporter/next",
+  "/exporter/result",
+  "/exporter/enqueue",
+]);
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -306,9 +362,20 @@ function logRequest(req: Request, extra = ""): void {
   console.log(`  ${String(state.requests).padStart(3)} ${req.method} ${new URL(req.url).pathname}${extra}`);
 }
 
+/** PROTOCOL.md §3: required in body-carrying requests; /health is exempt. */
+function checkProtocol(body: any): Response | null {
+  if (body?.protocol !== PROTOCOL) {
+    return err(
+      "protocol_mismatch",
+      `expected protocol ${PROTOCOL}, got ${JSON.stringify(body?.protocol ?? null)}`,
+      "GET /exporter/health reports the server's protocol without needing one",
+    );
+  }
+  return null;
+}
+
 function runVerb(verb: string, args: Record<string, any>): { log: string[]; data: Record<string, unknown> } {
-  const fn = VERBS[verb];
-  const out = fn(args);
+  const out = VERBS[verb](args);
   return { log: out.log ?? [], data: out.data ?? {} };
 }
 
@@ -327,19 +394,31 @@ function syntheticResult(command: Command): Result {
   }
 }
 
-const KNOWN_PATHS = new Set([
-  "/exporter/health",
-  "/exporter/state",
-  "/exporter/next",
-  "/exporter/result",
-  "/exporter/enqueue",
-]);
+/** §5.4: `status` is done|error|timeout — never the plugin's internal code. */
+function statusOf(result: Result): "done" | "error" | "timeout" {
+  if (result.ok) return "done";
+  return result.error?.code === "timeout" ? "timeout" : "error";
+}
+
+function resultEnvelope(command: Command, result: Result, durationMs: number): Response {
+  return Response.json({
+    protocol: PROTOCOL,
+    id: result.id,
+    verb: command.verb,
+    ok: result.ok,
+    status: statusOf(result),
+    duration_ms: durationMs,
+    log: result.log,
+    data: result.data,
+    error: result.error,
+  });
+}
 
 // ---------------------------------------------------------------------------
 // routes
 // ---------------------------------------------------------------------------
 
-async function handleHealth(_req: Request): Promise<Response> {
+async function handleHealth(): Promise<Response> {
   return Response.json({
     protocol: PROTOCOL,
     plugin: PLUGIN_VERSION,
@@ -367,18 +446,25 @@ async function handleState(): Promise<Response> {
       connected: state.pluginConnected(),
       last_poll_s_ago: state.lastPollAt ? Math.round((Date.now() - state.lastPollAt) / 1000) : null,
     },
-    project: { root: options.project, book: "book01", active_document: "page01.psd" },
+    project: { root: options.project, book: BOOK, active_document: "page01.psd" },
     queue: { pending: state.queue.length, in_flight: state.inflight.size, completed: state.completed },
   });
 }
 
 async function handleNext(url: URL): Promise<Response> {
   state.lastPollAt = Date.now();
-  const waitS = Number(url.searchParams.get("wait") ?? DEFAULT_WAIT_S);
-  const waitMs = Number.isFinite(waitS) && waitS > 0 ? waitS * 1000 : DEFAULT_WAIT_S * 1000;
+
+  // §5.1: wait defaults to 25 s; 0 means "return immediately"
+  const raw = url.searchParams.get("wait");
+  const waitS = raw === null ? NEXT_DEFAULT_WAIT_S : Number(raw);
+  if (!Number.isFinite(waitS) || waitS < 0) {
+    return err("bad_request", `wait must be a non-negative number, got ${JSON.stringify(raw)}`);
+  }
+  const waitMs = waitS * 1000;
 
   const immediate = state.queue.shift();
   if (immediate) return Response.json(immediate, { status: 200 });
+  if (waitMs === 0) return new Response(null, { status: 204 });
 
   const cmd = await new Promise<Command | null>((resolve) => {
     const timer = setTimeout(() => {
@@ -404,21 +490,25 @@ async function handleResult(req: Request): Promise<Response> {
   } catch {
     return err("bad_request", "body is not valid JSON");
   }
-  const id = String(body?.id ?? "");
-  const flight = state.inflight.get(id);
-  if (!id) return err("bad_request", "result is missing `id`");
-  if (!flight) return err("unknown_id", `no command with id ${id}`, "the server may have timed it out", 404);
+  const mismatch = checkProtocol(body);
+  if (mismatch) return mismatch;
 
-  if (flight.timer) clearTimeout(flight.timer);
-  state.inflight.delete(id);
-  state.completed++;
-  flight.resolve?.({
+  const id = String(body?.id ?? "");
+  if (!id) return err("bad_request", "result is missing `id`");
+  if (!state.inflight.has(id)) {
+    return err("unknown_id", `no live command with id ${id}`, "ids are single-use", 404);
+  }
+
+  const accepted = state.settle(id, {
     id,
     ok: body.ok !== false,
     log: Array.isArray(body.log) ? body.log.map(String) : [],
     data: body.data ?? {},
     error: body.error ?? null,
   });
+  if (!accepted) {
+    return err("unknown_id", `command ${id} was already answered`, "ids are single-use", 404);
+  }
   return Response.json({ protocol: PROTOCOL, id, accepted: true });
 }
 
@@ -429,6 +519,8 @@ async function handleEnqueue(req: Request): Promise<Response> {
   } catch {
     return err("bad_request", "body is not valid JSON");
   }
+  const mismatch = checkProtocol(body);
+  if (mismatch) return mismatch;
 
   const verb = String(body?.verb ?? "");
   if (!verb) return err("bad_request", "enqueue is missing `verb`");
@@ -437,7 +529,7 @@ async function handleEnqueue(req: Request): Promise<Response> {
   }
 
   const args = (body.args ?? {}) as Record<string, any>;
-  if (typeof args !== "object" || Array.isArray(args)) {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) {
     return err("bad_request", "`args` must be an object");
   }
   for (const field of REQUIRED[verb] ?? []) {
@@ -445,20 +537,30 @@ async function handleEnqueue(req: Request): Promise<Response> {
       return err("bad_request", `${verb} requires args.${field}`);
     }
   }
+  // ADVISORY fields are allowed and ignored by design (PROTOCOL.md §6).
+  void ADVISORY;
+
+  const rawWait = body.wait;
+  const wait = rawWait === undefined || rawWait === null ? 0 : Number(rawWait);
+  if (!Number.isFinite(wait) || wait < 0) {
+    return err("bad_request", `wait must be a non-negative number, got ${JSON.stringify(rawWait)}`);
+  }
 
   const id = body.id ? String(body.id) : state.nextId();
-  const wait = Number(body.wait ?? 0);
-  const deadline = new Date(Date.now() + (wait > 0 ? wait : 0) * 1000).toISOString();
+  if (state.issued.has(id)) {
+    return err("bad_request", `id ${id} was already issued`, "ids are single-use (PROTOCOL.md §5.2)");
+  }
+  state.issued.add(id);
+
+  const deadline = new Date(Date.now() + wait * 1000).toISOString();
   const command: Command = { protocol: PROTOCOL, id, verb, args, enqueuedAt: nowIso(), deadline };
 
   // fire and forget — the plugin picks it up when it polls next
-  if (!(wait > 0)) {
-    state.track(command, null, 10 * 60_000);
+  if (wait === 0) {
+    state.track(command, null, FIRE_AND_FORGET_TTL_MS);
     state.queue.push(command);
     state.wake();
-    if (options.synthetic) {
-      scheduleSynthetic(command);
-    }
+    if (options.synthetic) scheduleSynthetic(command);
     return Response.json({ protocol: PROTOCOL, id, verb, status: "queued" }, { status: 202 });
   }
 
@@ -473,7 +575,7 @@ async function handleEnqueue(req: Request): Promise<Response> {
   }
 
   const result = await new Promise<Result>((resolve) => {
-    const flight = state.track(command, resolve, (wait + 60) * 1000);
+    const flight = state.track(command, resolve, 0);
     flight.timer = setTimeout(() => {
       state.inflight.delete(id);
       resolve({
@@ -489,27 +591,15 @@ async function handleEnqueue(req: Request): Promise<Response> {
     if (options.synthetic) scheduleSynthetic(command);
   });
 
-  return Response.json({
-    protocol: PROTOCOL,
-    id: result.id,
-    verb,
-    ok: result.ok,
-    status: result.ok ? "done" : (result.error?.code ?? "error"),
-    duration_ms: options.synthetic ? options.latency : 0,
-    log: result.log,
-    data: result.data,
-    error: result.error,
-  });
+  return resultEnvelope(command, result, Date.now() - Date.parse(command.enqueuedAt));
 }
 
 function scheduleSynthetic(command: Command): void {
   setTimeout(() => {
-    const flight = state.inflight.get(command.id);
-    if (!flight) return; // a real client raced us, or it was fire-and-forget with no id
-    if (flight.timer) clearTimeout(flight.timer);
-    state.inflight.delete(command.id);
-    state.completed++;
-    flight.resolve?.(syntheticResult(command));
+    if (!state.inflight.has(command.id)) return; // a real client raced us, or it timed out
+    // synthetic mode has no poller, so the answer must also leave the queue
+    state.dropFromQueue(command.id);
+    state.settle(command.id, syntheticResult(command));
   }, options.latency);
 }
 
@@ -532,7 +622,7 @@ async function main(): Promise<void> {
       const url = new URL(req.url);
       if (req.method === "OPTIONS") return new Response(null, { status: 204 });
       if (!url.pathname.startsWith("/exporter/")) {
-        return err("bad_request", `unknown path ${url.pathname}`, "endpoints live under /exporter/", 404);
+        return err("unknown_path", `no such path ${url.pathname}`, "endpoints live under /exporter/", 404);
       }
       if (!authorized(req, url)) {
         return err("unauthorized", "missing or wrong token", "Authorization: Bearer <token>", 401);
@@ -540,10 +630,10 @@ async function main(): Promise<void> {
       logRequest(req);
 
       if (!KNOWN_PATHS.has(url.pathname)) {
-        return err("bad_request", `unknown path ${url.pathname}`, "endpoints live under /exporter/", 404);
+        return err("unknown_path", `no such path ${url.pathname}`, "endpoints live under /exporter/", 404);
       }
 
-      if (url.pathname === "/exporter/health" && req.method === "GET") return handleHealth(req);
+      if (url.pathname === "/exporter/health" && req.method === "GET") return handleHealth();
       if (url.pathname === "/exporter/state" && req.method === "GET") return handleState();
       if (url.pathname === "/exporter/next" && req.method === "GET") return handleNext(url);
       if (url.pathname === "/exporter/result" && req.method === "POST") return handleResult(req);
@@ -573,7 +663,9 @@ async function main(): Promise<void> {
   }
 
   const shutdown = async () => {
-    if (options.discovery) await Bun.file(options.discovery).exists().then((e) => e && Bun.file(options.discovery!).delete());
+    if (options.discovery && (await Bun.file(options.discovery).exists())) {
+      await Bun.file(options.discovery).delete();
+    }
     server.stop(true);
     process.exit(0);
   };

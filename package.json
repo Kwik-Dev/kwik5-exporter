@@ -2,11 +2,14 @@
   "name": "org.react.styles",
   "version": "1.0.0",
   "scripts": {
+    "prebuild": "node scripts/check-base-proj.mjs",
     "build": "webpack --config webpack.dev.js && cpx \"plugin/kwik/**/*\" dist/kwik",
     "watch": "nodemon -w src -e js,json,css,html -w plugin -x \"bun run build\"",
     "prod": "webpack --config webpack.prod.js",
+    "postinstall": "patch-package",
     "stub": "bun run dev/rest-stub/server.ts",
-    "stub:manual": "bun run dev/rest-stub/server.ts --no-plugin"
+    "stub:manual": "bun run dev/rest-stub/server.ts --no-plugin",
+    "test:http": "dev/rest-stub/run-tests.sh"
   },
   "license": "none",
   "private": true,
@@ -27,6 +30,7 @@
     "crypto-browserify": "^3.12.0",
     "css-loader": "^6.10.0",
     "file-loader": "^6.2.0",
+    "httpyac": "^6.16.7",
     "json-loader": "^0.5.7",
     "path-browserify": "^1.0.1",
     "stream-browserify": "^3.0.0",

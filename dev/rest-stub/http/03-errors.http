@@ -1,4 +1,5 @@
 # PROTOCOL.md §7 — the error paths. Runs against the default (synthetic) stub.
+# Every code asserted here has a row in §7.
 # run: httpyac send dev/rest-stub/http/03-errors.http --all --var token=stub-token
 
 @baseUrl = http://127.0.0.1:8790
@@ -12,10 +13,10 @@ POST {{baseUrl}}/exporter/enqueue
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "verb": "export.everything", "args": {}, "wait": 5 }
+{ "protocol": 1, "verb": "export.everything", "args": {}, "wait": 5 }
 ?? status == 400
-?? body error.code == unknown_verb
 ?? body protocol == 1
+?? body error.code == unknown_verb
 
 ### missing required arg → 400 bad_request
 # @name missingArg
@@ -23,7 +24,17 @@ POST {{baseUrl}}/exporter/enqueue
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "verb": "project.open", "args": {}, "wait": 5 }
+{ "protocol": 1, "verb": "project.open", "args": {}, "wait": 5 }
+?? status == 400
+?? body error.code == bad_request
+
+### simulator.load.path is required (§6)
+# @name missingPath
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "protocol": 1, "verb": "simulator.load", "args": {}, "wait": 5 }
 ?? status == 400
 ?? body error.code == bad_request
 
@@ -33,7 +44,7 @@ POST {{baseUrl}}/exporter/enqueue
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "verb": "ping", "args": "not-an-object", "wait": 5 }
+{ "protocol": 1, "verb": "ping", "args": "not-an-object", "wait": 5 }
 ?? status == 400
 ?? body error.code == bad_request
 
@@ -43,7 +54,63 @@ POST {{baseUrl}}/exporter/enqueue
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "args": {}, "wait": 5 }
+{ "protocol": 1, "args": {}, "wait": 5 }
+?? status == 400
+?? body error.code == bad_request
+
+### negative wait → 400 bad_request
+# @name negativeWait
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "protocol": 1, "verb": "ping", "args": {}, "wait": -1 }
+?? status == 400
+?? body error.code == bad_request
+
+### missing protocol → 400 protocol_mismatch (§3)
+# @name noProtocol
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "verb": "ping", "args": {}, "wait": 5 }
+?? status == 400
+?? body error.code == protocol_mismatch
+
+### wrong protocol → 400 protocol_mismatch
+# @name wrongProtocol
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "protocol": 2, "verb": "ping", "args": {}, "wait": 5 }
+?? status == 400
+?? body error.code == protocol_mismatch
+
+### …and /health still works, so the mismatch is discoverable
+# @name healthStillWorks
+GET {{baseUrl}}/exporter/health
+Authorization: Bearer {{token}}
+?? status == 200
+?? body protocol == 1
+
+### re-using an issued id → 400 bad_request (§5.2: ids are single-use)
+# @name dupFirst
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "protocol": 1, "verb": "ping", "args": {}, "id": "dup-1", "wait": 0 }
+?? status == 202
+
+### …second use is refused
+# @name dupSecond
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "protocol": 1, "verb": "ping", "args": {}, "id": "dup-1", "wait": 0 }
 ?? status == 400
 ?? body error.code == bad_request
 
@@ -53,7 +120,7 @@ POST {{baseUrl}}/exporter/enqueue
 Authorization: Bearer {{badToken}}
 Content-Type: {{contentType}}
 
-{ "verb": "ping", "args": {}, "wait": 5 }
+{ "protocol": 1, "verb": "ping", "args": {}, "wait": 5 }
 ?? status == 401
 ?? body error.code == unauthorized
 
@@ -74,7 +141,7 @@ POST {{baseUrl}}/exporter/result
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "id": "cmd-9999", "ok": true, "log": [], "data": {} }
+{ "protocol": 1, "id": "cmd-9999", "ok": true, "log": [], "data": {} }
 ?? status == 404
 ?? body error.code == unknown_id
 
@@ -84,15 +151,23 @@ POST {{baseUrl}}/exporter/result
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "ok": true, "log": [], "data": {} }
+{ "protocol": 1, "ok": true, "log": [], "data": {} }
 ?? status == 400
 ?? body error.code == bad_request
 
-### unknown path → 404 bad_request
+### unknown path → 404 unknown_path
 # @name unknownPath
 GET {{baseUrl}}/exporter/nope
 Authorization: Bearer {{token}}
 ?? status == 404
+?? body error.code == unknown_path
+
+### a path outside /exporter/ → 404 unknown_path
+# @name outsidePath
+GET {{baseUrl}}/nope
+Authorization: Bearer {{token}}
+?? status == 404
+?? body error.code == unknown_path
 
 ### wrong method on a known path → 405 method_not_allowed
 # @name wrongMethod

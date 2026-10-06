@@ -1,0 +1,37 @@
+diff --git a/node_modules/react-uxp-spectrum/dist/Button.d.ts b/node_modules/react-uxp-spectrum/dist/Button.d.ts
+index 9c6da52..3323e14 100644
+--- a/node_modules/react-uxp-spectrum/dist/Button.d.ts
++++ b/node_modules/react-uxp-spectrum/dist/Button.d.ts
+@@ -12,6 +12,8 @@ declare type Props = {
+     disabled?: boolean;
+     quiet?: boolean;
+     variant?: Spectrum.ButtonVariant;
++    autofocus?:any;
++    style?:any;
+ };
+ declare global {
+     namespace JSX {
+diff --git a/node_modules/react-uxp-spectrum/dist/Menu.d.ts b/node_modules/react-uxp-spectrum/dist/Menu.d.ts
+index 60a8200..f84076b 100644
+--- a/node_modules/react-uxp-spectrum/dist/Menu.d.ts
++++ b/node_modules/react-uxp-spectrum/dist/Menu.d.ts
+@@ -23,6 +23,7 @@ declare global {
+                 class?: string;
+                 slot?: Spectrum.MenuSlot;
+                 selectedIndex?: number;
++                multiple?:any;
+             };
+         }
+     }
+diff --git a/node_modules/react-uxp-spectrum/dist/MenuItem.d.ts b/node_modules/react-uxp-spectrum/dist/MenuItem.d.ts
+index 95d8269..9cf5c12 100644
+--- a/node_modules/react-uxp-spectrum/dist/MenuItem.d.ts
++++ b/node_modules/react-uxp-spectrum/dist/MenuItem.d.ts
+@@ -22,6 +22,7 @@ declare global {
+                 class?: string;
+                 disabled?: boolean;
+                 selected?: boolean;
++                key?:any;
+             };
+         }
+     }

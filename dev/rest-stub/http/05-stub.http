@@ -1,0 +1,24 @@
+# Stub-only assertions. NOTHING here is in PROTOCOL.md — these fields exist only
+# in dev/rest-stub/server.ts, which is why they are kept out of 01–04 so those
+# files stay valid against a real `kwik exporter serve`.
+# run: httpyac send dev/rest-stub/http/05-stub.http --all --var token=stub-token
+
+@baseUrl = http://127.0.0.1:8790
+@token = stub-token
+
+### the stub marks itself
+# @name stubHealth
+GET {{baseUrl}}/exporter/health
+Authorization: Bearer {{token}}
+?? status == 200
+?? body stub isTrue
+?? body plugin == 0.1.0-stub
+?? body photoshop == 25.9.0
+
+### and marks its state envelope, including the bound port
+# @name stubState
+GET {{baseUrl}}/exporter/state
+Authorization: Bearer {{token}}
+?? status == 200
+?? body server.stub isTrue
+?? body server.port == 8790

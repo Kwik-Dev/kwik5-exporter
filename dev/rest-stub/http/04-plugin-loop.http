@@ -1,34 +1,41 @@
-# PROTOCOL.md §4.2/§5 — the PLUGIN half of the protocol, stepped by hand.
-# Requires the MANUAL stub (no synthetic plugin):
-#   bun run dev/rest-stub/server.ts --token stub-token --no-plugin --quiet
+# PROTOCOL.md §4.2/§5 — the PLUGIN half of the protocol, STEPPED BY HAND.
+#
+# Requires a FRESHLY STARTED manual stub:
+#     bun run dev/rest-stub/server.ts --token stub-token --no-plugin --quiet
+#
+# Step 1 (409 no_plugin) only holds while the panel has not polled in 30 s, and
+# this file polls at step 3 — so a second run against the same process fails at
+# step 1 after a 1 s wait. Restart the stub, or use dev/rest-stub/run-tests.sh,
+# which starts a fresh one per mode.
+#
 # run: httpyac send dev/rest-stub/http/04-plugin-loop.http --all --var token=stub-token
 
 @baseUrl = http://127.0.0.1:8790
 @token = stub-token
 @contentType = application/json
 
-### nothing can service a blocking enqueue → 409 no_plugin (fail fast, not a hang)
+### 1. nothing can service a blocking enqueue → 409 no_plugin (fail fast)
 # @name noPlugin
 POST {{baseUrl}}/exporter/enqueue
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "verb": "ping", "args": {}, "wait": 5 }
+{ "protocol": 1, "verb": "ping", "args": {}, "wait": 2 }
 ?? status == 409
 ?? body error.code == no_plugin
 
-### fire-and-forget enqueue is always accepted → 202 queued
+### 2. fire-and-forget is always accepted → 202 queued
 # @name enqueue
 POST {{baseUrl}}/exporter/enqueue
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "verb": "export.images", "args": { "psds": [{ "name": "page01.psd" }], "selectionOnly": false }, "id": "manual-1", "wait": 0 }
+{ "protocol": 1, "verb": "export.images", "args": { "psds": [{ "name": "page01.psd" }], "selectionOnly": false }, "id": "manual-1", "wait": 0 }
 ?? status == 202
 ?? body status == queued
 ?? body id == manual-1
 
-### the panel long-polls and receives the queued command
+### 3. the panel long-polls and receives the queued command (§5.1 envelope)
 # @name next
 GET {{baseUrl}}/exporter/next?wait=2
 Authorization: Bearer {{token}}
@@ -37,20 +44,29 @@ Authorization: Bearer {{token}}
 ?? body id == manual-1
 ?? body verb == export.images
 ?? body args.selectionOnly isFalse
+?? body enqueuedAt exists
+?? body deadline exists
 
-### an empty poll returns 204 after `wait` seconds, never hangs
-# @name nextIdle
-GET {{baseUrl}}/exporter/next?wait=2
+### 4. an empty poll with wait=0 returns 204 at once, never hangs (§5.1)
+# @name nextIdleZero
+GET {{baseUrl}}/exporter/next?wait=0
 Authorization: Bearer {{token}}
 ?? status == 204
 
-### the plugin posts the result, which resolves the waiter
+### 5. an empty poll with wait>0 also ends in 204
+# @name nextIdle
+GET {{baseUrl}}/exporter/next?wait=1
+Authorization: Bearer {{token}}
+?? status == 204
+
+### 6. the plugin posts the result, which resolves the waiter (§5.3)
 # @name result
 POST {{baseUrl}}/exporter/result
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
 {
+  "protocol": 1,
   "id": "manual-1",
   "ok": true,
   "log": ["page01.psd: 12 layers", "wrote assets/images/page01/bg.png"],
@@ -58,49 +74,82 @@ Content-Type: {{contentType}}
   "error": null
 }
 ?? status == 200
+?? body protocol == 1
+?? body id == manual-1
 ?? body accepted isTrue
 
-### the poll that just happened marks the panel connected
+### 7. the polls above mark the panel connected
 # @name state
 GET {{baseUrl}}/exporter/state
 Authorization: Bearer {{token}}
 ?? status == 200
 ?? body panel.connected isTrue
 ?? body queue.pending == 0
+?? body queue.in_flight == 0
 ?? body queue.completed == 1
 
-### a second result for the same id is refused → 404 unknown_id
+### 8. a second result for the same id → 404 unknown_id (ids are single-use)
 # @name duplicateResult
 POST {{baseUrl}}/exporter/result
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "id": "manual-1", "ok": true, "log": [], "data": {} }
+{ "protocol": 1, "id": "manual-1", "ok": true, "log": [], "data": {} }
 ?? status == 404
 ?? body error.code == unknown_id
 
-### the plugin reports a failure: the caller sees the plugin's code
+### 9. the plugin fails a command: the blocking caller sees status error
+# 9a. queue it fire-and-forget so the plugin can pick it up
 # @name enqueueFails
 POST {{baseUrl}}/exporter/enqueue
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "verb": "ping", "args": {}, "id": "manual-2", "wait": 0 }
+{ "protocol": 1, "verb": "export.code", "args": {}, "id": "manual-2", "wait": 0 }
 ?? status == 202
 
-### …picked up…
+### 9b. picked up
 # @name nextFail
 GET {{baseUrl}}/exporter/next?wait=2
 Authorization: Bearer {{token}}
 ?? status == 200
 ?? body id == manual-2
 
-### …and reported as failed
+### 9c. reported as failed
 # @name resultFail
 POST {{baseUrl}}/exporter/result
 Authorization: Bearer {{token}}
 Content-Type: {{contentType}}
 
-{ "id": "manual-2", "ok": false, "log": ["boom"], "data": {}, "error": { "code": "plugin_error", "message": "Photoshop said no" } }
+{ "protocol": 1, "id": "manual-2", "ok": false, "log": ["boom"], "data": {}, "error": { "code": "plugin_error", "message": "Photoshop said no" } }
 ?? status == 200
 ?? body accepted isTrue
+
+### 9d. the failure is recorded, and nothing is left in flight
+# @name stateAfterFail
+GET {{baseUrl}}/exporter/state
+Authorization: Bearer {{token}}
+?? status == 200
+?? body queue.completed == 2
+?? body queue.in_flight == 0
+
+### 10. a blocking enqueue nobody answers reports status timeout on a 200 (§5.4)
+#     the earlier poll means `pluginConnected` is still true, so this blocks.
+# @name timeout
+POST {{baseUrl}}/exporter/enqueue
+Authorization: Bearer {{token}}
+Content-Type: {{contentType}}
+
+{ "protocol": 1, "verb": "ping", "args": {}, "id": "manual-3", "wait": 1 }
+?? status == 200
+?? body ok isFalse
+?? body status == timeout
+?? body error.code == timeout
+
+### 11. and the un-answered command is still queued for a plugin to pick up
+# @name nextTimedOut
+GET {{baseUrl}}/exporter/next?wait=0
+Authorization: Bearer {{token}}
+?? status == 200
+?? body id == manual-3
+?? body verb == ping
