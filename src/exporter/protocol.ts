@@ -163,13 +163,16 @@ export function errorResult(
  * example, not a requirement.
  */
 export function heartbeatPayload(plugin: string, photoshop: string, activeDocument = ""): Record<string, unknown> {
-  return {
+  const beat: Record<string, unknown> = {
     protocol: PROTOCOL,
     plugin,
-    photoshop,
-    activeDocument,
     at: new Date().toISOString(),
   };
+  // Only when known. An empty string in a documented field reads as a value
+  // that failed, not as one that is absent.
+  if (photoshop) beat.photoshop = photoshop;
+  if (activeDocument) beat.activeDocument = activeDocument;
+  return beat;
 }
 
 /**

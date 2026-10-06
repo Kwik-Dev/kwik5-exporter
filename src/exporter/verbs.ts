@@ -57,12 +57,29 @@ export function activeDocumentName(): string {
   }
 }
 
+/**
+ * photoshopVersion() -> the host app's version, or "" when it cannot be read.
+ *
+ * Photoshop's DOM has no `app.version` in this API version — asking for it
+ * returned an empty string in a live run — so the host descriptor is tried
+ * first. Nothing depends on it: the heartbeat omits the key rather than
+ * publishing an empty one, because a field with no value reads as a broken
+ * value.
+ */
 export function photoshopVersion(): string {
   try {
-    return String((app as any).version || "");
+    const uxp = require("uxp");
+    if (uxp && uxp.host && uxp.host.version) return String(uxp.host.version);
   } catch (_) {
-    return "";
+    // not available: fall through
   }
+  try {
+    const anyApp = app as any;
+    if (anyApp.version) return String(anyApp.version);
+  } catch (_) {
+    // not available
+  }
+  return "";
 }
 
 async function scanPsds(folder: any) {
