@@ -211,3 +211,128 @@ function trimSlashes(path: string): string {
 export function resultFileName(id: string): string {
   return `${id}.result.json`;
 }
+
+// ---------------------------------------------------------------------------
+// kwik.json — the last opened folders (config.ts)
+// ---------------------------------------------------------------------------
+
+/**
+ * `kwik.json` lives in the plugin's own data folder (`plugin-data:/`), not in
+ * the project, and not in the installed bundle.
+ *
+ * It exists so the panel and another process (the CLI, an agent, a script) can
+ * agree on "the folders this user was last working in" without either of them
+ * touching the other's storage: the panel writes it on every start and after
+ * every command, and reads it at startup so a process that wrote it first can
+ * hand over a working session that needs no folder picker.
+ *
+ * Deliberately *not* `kwikconfig.json`: that is the panel's per-psd-folder
+ * `{output, ignored}` file and lives next to the pages.
+ */
+export const CONFIG_FILE = "kwik.json";
+
+/** Bumped only when a field changes meaning; unknown versions still read. */
+export const CONFIG_VERSION = 1;
+
+export interface KwikConfig {
+  version: number;
+  updatedAt: string;
+  /** project root — the one folder everything else is derived from */
+  root: string;
+  /** Photoshop folder (the one holding the .psd pages) */
+  psdFolder: string;
+  /** the book's name under Solar2D/App */
+  book: string;
+  /** Solar2D folder — usually `${root}/Solar2D/App/${book}`, but not assumed */
+  bookFolder: string;
+}
+
+export function emptyConfig(): KwikConfig {
+  return { version: CONFIG_VERSION, updatedAt: "", root: "", psdFolder: "", book: "", bookFolder: "" };
+}
+
+/**
+ * configPathValue keeps only paths a `file:` URL can be built from.
+ *
+ * A relative path would resolve against Photoshop's working directory rather
+ * than the project, so it is refused here instead of silently pointing
+ * somewhere else. Trailing separators are stripped so two spellings of the same
+ * folder compare equal.
+ */
+function configPathValue(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (!text || text.length > 4096 || text.indexOf("\0") !== -1) return "";
+  if (!/^(\/|[A-Za-z]:[\\/]|\\\\)/.test(text)) return "";
+  const trimmed = text.replace(/[/\\]+$/, "");
+  return trimmed === "" ? text : trimmed;
+}
+
+function bookNameValue(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (!text || text.length > 255 || /[/\\]/.test(text)) return "";
+  return text;
+}
+
+/**
+ * parseConfig turns whatever is on disk into a usable config.
+ *
+ * Hand-written and other-process-written files are the expected input, so every
+ * field is optional and anything unusable becomes "". Unknown keys are ignored
+ * here (config.ts preserves them on write) and an unknown `version` is read
+ * rather than refused: the fields we know keep their meaning, and refusing would
+ * cost the user their session for a version bump that may not affect them.
+ */
+export function parseConfig(raw: unknown): KwikConfig {
+  const config = emptyConfig();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return config;
+
+  const source = raw as Record<string, unknown>;
+  const version = Number(source.version);
+  if (Number.isFinite(version) && version > 0) config.version = version;
+  if (typeof source.updatedAt === "string") config.updatedAt = source.updatedAt;
+
+  config.root = configPathValue(source.root);
+  config.psdFolder = configPathValue(source.psdFolder);
+  config.bookFolder = configPathValue(source.bookFolder);
+  config.book = bookNameValue(source.book);
+
+  // A book folder names the book; allow the file to omit the redundant key.
+  if (!config.book && config.bookFolder) {
+    config.book = bookNameValue(String(config.bookFolder).split(/[/\\]/).pop() || "");
+  }
+  return config;
+}
+
+/**
+ * applyConfig merges a patch into a config and stamps it.
+ *
+ * Every key in `patch` wins, including an empty string: clearing a folder has
+ * to be expressible, and "leave it alone" is spelled by omitting the key.
+ */
+export function applyConfig(base: KwikConfig, patch: Partial<KwikConfig>): KwikConfig {
+  const next: KwikConfig = { ...base };
+  if (patch.version !== undefined) next.version = patch.version;
+  if (patch.root !== undefined) next.root = configPathValue(patch.root);
+  if (patch.psdFolder !== undefined) next.psdFolder = configPathValue(patch.psdFolder);
+  if (patch.bookFolder !== undefined) next.bookFolder = configPathValue(patch.bookFolder);
+  if (patch.book !== undefined) next.book = bookNameValue(patch.book);
+  next.version = CONFIG_VERSION;
+  next.updatedAt = new Date().toISOString();
+  if (!next.book && next.bookFolder) {
+    next.book = bookNameValue(String(next.bookFolder).split(/[/\\]/).pop() || "");
+  }
+  return next;
+}
+
+/**
+ * configSignature compares configs by what they mean, not by `updatedAt`.
+ *
+ * Both the writer (does this need writing at all?) and the watcher (did anything
+ * actually change?) use it, so a heartbeat that rewrites `updatedAt` cannot make
+ * the panel look like it was reconfigured.
+ */
+export function configSignature(config: KwikConfig): string {
+  return [config.root, config.psdFolder, config.bookFolder, config.book].join("\u0000");
+}

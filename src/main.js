@@ -3,6 +3,7 @@ const manifest = require("../plugin/manifest.json");
 
 import { entrypoints } from "uxp";
 import { startFromPersisted, stop as stopExporter } from "./exporter";
+import { forgetAll as forgetThumbnails } from "./photoshop/psdThumbnails";
 //panel
 import PanelController from "./controllers/PanelController"
 //for jest tests
@@ -37,6 +38,10 @@ const main = async() => {
             // after the panel closes, the CLI still reports "connected", and it
             // would enqueue work no panel is there to run.
             stopExporter();
+            // Thumbnail object URLs live in the JS context that owns them; the
+            // plugin is being torn down, so release them rather than hand the
+            // next context dead URLs it would have to notice and re-read.
+            forgetThumbnails();
             console.log("Plugin destroyed");
             resolve();
         });

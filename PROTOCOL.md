@@ -362,6 +362,12 @@ Notes on the honest parts of this table:
   server's summary of what changed, not something the plugin returns today.
 * `history.*` carry `count` so "empty" is assertable without array-emptiness operators.
 * `psd.scan` returns UXP `File` entries; `alias` is derived, and selection is panel state.
+* `project.status` also carries `config`: the path of `kwik.json`, the panel's
+  last-opened-folders file in its own data folder. The path is keyed by host
+  version and install channel, so it cannot be derived from the project — the
+  panel reports it rather than expecting a caller to guess. The file's schema and
+  the two-way handshake are outside this mailbox contract; see the repository
+  readme, "`kwik.json` — the last opened folders".
 * `export.images` acts on the **active document**; `psds` only feeds the count message.
   `export.selections.textRange` is passed through but ignored (`// TODO props.textRange`).
 

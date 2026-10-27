@@ -4,15 +4,20 @@ import {alert, showToast} from "../photoshop/scripts";
 // import StyledComponents from "../components/StyledComponents";
 
 import { isFile } from '../utils/storage';
+import { orderBySaved, savedOrderOf } from '../utils/pageOrder';
 
 const app = require("photoshop").app;
 const executeAsModal = require("photoshop").core.executeAsModal;
 
 export const selectPSDs = async(setPSDs, setPSDFolder, psdFolder) =>{
   const entries = await psdFolder.getEntries();
-  //kwik.json
+  //kwikconfig.json
   let   ignored = [];
   let   filtered = [];
+  // The saved page order, as written by setKwikConfig. Until this is applied, a
+  // drag-reorder is written to disk and then discarded on the next scan — which
+  // is why the list kept "forgetting" the order it had just been given.
+  let   savedOrder = [];
   try {
     const configFile = await psdFolder.getEntry("kwikconfig.json")
     const config = JSON.parse((await configFile.read({format: storage.formats.utf8})).toString());
@@ -23,22 +28,22 @@ export const selectPSDs = async(setPSDs, setPSDFolder, psdFolder) =>{
       }
     }
 
-    // if (config.pages){
-    //   filtered = config.pages;//.map(item=>item.psd);
-    // }
+    savedOrder = savedOrderOf(config.pages);
   } catch (e) {
 
   }
 
   const psds = entries.filter(entry=>entry.name.endsWith('.psd'))
   for (const psd of psds) {
-    const check = filtered.filter(element=>element.name ==psd.name)
-    if (ignored.indexOf(psd.name)==-1 && check.length==0){
-      console.log("new psd", psd.name);
+    if (ignored.indexOf(psd.name)==-1){
       filtered.push(psd)
     }
   }
-  setPSDs(filtered);
+
+  // The saved order is the panel's order, so a drag-reorder survives Open /
+  // History / a re-scan. Pages the file does not mention keep their disk order
+  // at the end (see utils/pageOrder.ts).
+  setPSDs(orderBySaved(filtered, savedOrder));
   setPSDFolder(psdFolder);
   //
   // test open&close
@@ -140,6 +145,9 @@ export const setKwikConfig = async(psdFolder, psds?, bookFolder?, projectFolder?
     }
     await file.write(JSON.stringify(config), {append: false});
   } catch (e) {
+    // Silent before: a failed write looked exactly like a saved order, and the
+    // next scan quietly reverted it. Say so instead.
+    console.warn("exporter: cannot write kwikconfig.json", e);
   }
   return {}
 }

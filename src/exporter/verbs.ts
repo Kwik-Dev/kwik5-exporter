@@ -25,6 +25,7 @@ import { getKwikConfig } from "../commands/selectPSDHandler";
 import { readHistory, writeHistory } from "../utils/storage";
 import { ensureFolder, entryOrNull, readJson } from "./mailbox";
 import { CATALOG } from "./protocol";
+import { configPath } from "./config";
 
 const shell = require("uxp").shell;
 
@@ -171,6 +172,10 @@ const VERBS: Record<string, Verb> = {
       book: session.book,
       psds: session.psdFolder ? await scanPsds(session.psdFolder) : [],
       active_document: activeDocumentName(),
+      // Where kwik.json lives. A caller outside Photoshop cannot derive this
+      // (it is keyed by host version and install channel), and it is the file
+      // that says which folders this panel is on without asking it anything.
+      config: await configPath().catch(() => ""),
       connected: true,
     },
   }),

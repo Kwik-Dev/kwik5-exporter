@@ -32,7 +32,7 @@ import { GroupsTable} from './components/GroupsTable'
 import { unmergeHandler, unmergeCancelHandler, initListener as groupsInit, loadUnmergedGroups } from './commands/groupsHandler'
 
 import {readHistory,writeHistory, getFolder} from './utils/storage'
-import { start as startExporter, stop as stopExporter } from './exporter'
+import { start as startExporter, stop as stopExporter, readKwikConfig, sessionForRoot, entryOrNull } from './exporter'
 
 // What `projectFolder` holds until the user picks one. Starting the exporter on
 // this string would create (or fail to create) a folder named after it at the
@@ -137,6 +137,9 @@ const App: React.FC<any> = () => {
   const [withSample, setWithSample] = useState(true); //only create Photoshop folder wi/o landscape/portrait.psd
   const [groups, setGroups]         = useState([])
   const [toastMessage, setToastMessage] = useState("")
+  // Bumped when an exporter command finishes, so the file list re-checks its
+  // previews (mtime-cached: only pages that actually changed are re-read).
+  const [thumbVersion, setThumbVersion] = useState(0)
 
   const showToastLocal = (message, options = {}) => {
     setToastMessage(message);
@@ -529,17 +532,47 @@ const publishAssets = async (event) =>{
   // should call it now?
   const init =  async ()=>{
     //
-    const folder = await selectProjectFolderHandler(false);
-    if (folder && folder.nativePath.length> 0 ){
-      console.log("@", folder.nativePath)
-      setProjectFolder(folder);
-    }else{
-      console.log("## something wrong to get project Folder")
+    // kwik.json first (src/exporter/config.ts). Another process — the CLI, an
+    // agent — can write {"root": …} before the panel is ever opened, and the
+    // user who then opens it should land in that project instead of in a folder
+    // picker. The persisted tokens below are the fallback, and are unchanged for
+    // everyone who never writes the file.
+    const config = await readKwikConfig().catch(() => null);
+    const open = config && config.root ? await sessionForRoot(config.root).catch(() => null) : null;
+    // The path in the file is only as good as the folder behind it: a project
+    // that was moved or deleted must fall through to the picker, not leave the
+    // panel rendering on a null entry.
+    const restoredRoot = open && open.root ? await entryOrNull(open.root) : null;
+    const restored = restoredRoot ? open : null;
+
+    if (restored) {
+      console.log("@ kwik.json", restored.root);
+      setProjectFolder(restoredRoot);
+      setHistory(await readHistory(restored.root));
+    } else {
+      const folder = await selectProjectFolderHandler(false);
+      if (folder && folder.nativePath.length> 0 ){
+        console.log("@", folder.nativePath)
+        setProjectFolder(folder);
+      }else{
+        console.log("## something wrong to get project Folder")
+      }
+      if (folder && folder.nativePath) setHistory(await readHistory(folder.nativePath));
     }
-    await selectPSDFolder(false)
-    await selectBookFolder(false)
-    const data = await readHistory(folder.nativePath)
-    setHistory(data)
+
+    // Each folder independently: a config that carries the root but not the psd
+    // folder should still fall back to its token, not lose everything.
+    if (restored && restored.psdFolder) {
+      await selectPSDs(setPSDs, setPSDFolder, restored.psdFolder);
+    } else {
+      await selectPSDFolder(false);
+    }
+
+    if (restored && restored.bookFolder) {
+      setBookFolder(restored.bookFolder);
+    } else {
+      await selectBookFolder(false);
+    }
   }
 
   /// jest runCLI is called from /src/controllers/PanelController.js, you can use nanostore to pass functions/props
@@ -563,8 +596,24 @@ const publishAssets = async (event) =>{
     if (!exporterRoot) return;
     startExporter(exporterRoot, {
       onCommand: (verb, id) => console.log("exporter: running", verb, id),
-      onResult: (verb, ok, message) =>
-        showToastLocal(`${verb} ${ok ? 'done' : 'failed'}${ok || !message ? '' : ': ' + message}`),
+      onResult: (verb, ok, message) => {
+        showToastLocal(`${verb} ${ok ? 'done' : 'failed'}${ok || !message ? '' : ': ' + message}`);
+        if (ok) setThumbVersion((v) => v + 1);
+      },
+      // kwik.json was rewritten by another process: the client followed it, so
+      // the panel follows the client. The comparisons are by path because each
+      // resolution produces a new Entry object for the same folder — without
+      // them every update would look like a change and restart the client.
+      onConfig: async (open) => {
+        if (open.root && open.root !== exporterRoot) {
+          const root = await entryOrNull(open.root);
+          if (root) setProjectFolder(root);
+        }
+        if (open.psdFolder) await selectPSDs(setPSDs, setPSDFolder, open.psdFolder);
+        if (open.bookFolder) {
+          setBookFolder((prev) => (prev && prev.nativePath === open.bookFolder.nativePath ? prev : open.bookFolder));
+        }
+      },
     }).catch((e) => console.warn("exporter: cannot start the client", e));
     return () => stopExporter();
   }, [exporterRoot]);
@@ -586,7 +635,7 @@ const publishAssets = async (event) =>{
             <ActionButton onClick={() => selectPSDFolder(true)} className="action-button--primary">Open</ActionButton>
           </div>
 
-        <DroppableTable projectFolder = {projectFolder} files={psds} psdFolder={psdFolder} setSelections = {setSelections} setFiles = {setDndSorted} selected={isAll?true:null} bookFolder={bookFolder} setGroups={setGroups} />
+        <DroppableTable projectFolder = {projectFolder} files={psds} psdFolder={psdFolder} setSelections = {setSelections} setFiles = {setDndSorted} selected={isAll?true:null} bookFolder={bookFolder} setGroups={setGroups} thumbVersion={thumbVersion} />
 
         </div>
 

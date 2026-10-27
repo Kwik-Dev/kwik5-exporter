@@ -54,7 +54,10 @@ contract is [`PROTOCOL.md`](./PROTOCOL.md).
 | `protocol.ts` | the pure decision logic (envelope, command selection, id rule) — no UXP imports, so it is tested headlessly |
 | `mailbox.ts` | the file I/O: temp-file-then-rename writes, reading the outbox, the heartbeat |
 | `verbs.ts` | what each verb does, adapted onto the panel's existing handlers |
-| `client.ts` | the two timers: heartbeat every 1 s, poll every 500 ms |
+| `client.ts` | the three timers: heartbeat every 1 s, poll every 500 ms, config watch every 2 s |
+| `config.ts` | `kwik.json` — the last opened folders, in the plugin's data folder |
+| `photoshop/psdThumbnail.ts` | the preview embedded in a .psd (pure parser, tested headlessly) |
+| `photoshop/psdThumbnails.ts` | reading it, caching it, and handing out an `<img src>` |
 
 It starts when the panel knows its project folder (`src/App.tsx`) and stops on
 plugin unload. A command past its deadline is skipped: the CLI has already
@@ -67,6 +70,65 @@ so `plugin.create()` runs again. That and `PanelController.show()` both call
 in `localStorage` under `kwik-exporter-root` (including a root set by
 `project.open`). A reload therefore needs no re-opening, and the CLI keeps working
 with the panel closed — which is the point of a mailbox.
+
+## `kwik.json` — the last opened folders
+
+The exporter keeps the three folders a session needs — project root, Photoshop
+(`psdFolder`) and Solar2D book (`bookFolder` / `book`) — in a file another
+process can read *and write*:
+
+```
+plugin-data:/kwik.json
+# macOS   ~/Library/Application Support/Adobe/UXP/PluginsStorage/PHSP/<ver>/<channel>/com.kwiksher.kwik5.exporter/PluginData/kwik.json
+# Windows %APPDATA%\Adobe\UXP\PluginsStorage\PHSP\<ver>\<channel>\com.kwiksher.kwik5.exporter\PluginData\kwik.json
+```
+
+`<channel>` is `Developer` for a UDT load and `External` for a marketplace
+install. The panel prints the exact path once, on the first start, and
+`project.status` reports it as `data.config` — neither path is guessable, because
+both are keyed by host version.
+
+```json
+{
+  "version": 1,
+  "updatedAt": "2026-10-27T14:11:00.000Z",
+  "root": "/Users/me/GitHub/MyBook",
+  "psdFolder": "/Users/me/GitHub/MyBook/Photoshop/book01",
+  "book": "book01",
+  "bookFolder": "/Users/me/GitHub/MyBook/Solar2D/App/book01"
+}
+```
+
+**Writing it is optional and minimal.** Only `root` is needed — the other three
+are derived from it, and can be omitted:
+
+```json
+{ "root": "/Users/me/GitHub/MyBook" }
+```
+
+Relative paths are refused (they would resolve against Photoshop's working
+directory, not the project), a missing `version` is fine, unknown keys are
+preserved on write, and an unknown version still reads the fields it knows. A
+UTF-8 BOM is stripped before parsing — PowerShell 5.1 and Notepad both write one,
+and Windows machines are where this file is most likely to be created by hand.
+Do not confuse it with `kwikconfig.json`, which is the panel's per-psd-folder
+`{output, ignored}` file and lives next to the pages.
+
+**Both directions are live:**
+
+- the panel writes it on every start and after every command that moved the
+  session (so `project.open`, `psd.scan`, `book.select` survive a reload *and*
+  are visible to a process reading the file);
+- the panel re-reads it every 2 s. A different `root` restarts the client on that
+  project; the same root with different folders is a session update. Either way
+  the panel's own React state follows, so a process that writes the file first
+  leaves the user on a working panel — no picker, no reload.
+
+Precedence at startup is `kwik.json`, then the older `localStorage` memories
+(`kwik-exporter-root`, `persistent-project-folder`, `persistent-psd-folder`,
+`persistent-project-book-folder`), which are still written for older builds. A
+path in either that no longer exists falls through to the picker rather than
+being trusted into an entry that would throw on first use.
 
 **Which root wins after a reload.** `plugin.create()` resumes the remembered
 root; if the panel re-mounts, its own chosen folder takes over. That is
@@ -91,6 +153,39 @@ so they now take `{ notify: false }`; and `book.select` / `psd.scan` take a path
 instead of opening the panel's native picker, setting the working folders the way
 the panel's Open button and History tab do. The panel itself is unchanged — it
 still alerts, and still opens pickers.
+
+## PSD thumbnails in "Photoshop Files"
+
+Every row in the panel's file list carries a preview of the page it will export.
+The image comes from the first of these that exists, and the row draws a
+placeholder if none do:
+
+1. the thumbnail **embedded in the .psd** (image resource 1036 as JPEG, or the
+   legacy 1033 as BGR pixels) — free for any file Photoshop itself saved;
+2. `thumbnail.jpg`, then `thumbnail.png` **next to the page** (`p1.psd` → `p1/`),
+   which the book pipeline writes with `Scripts/psd_thumbnails.py`;
+3. `art/bg-large.png`, then `art/bg.png` in the same folder — the plates.
+
+Step 2 exists because a PSD written by `psd-tools` carries only an ICC profile: a
+generated book has no embedded thumbnails at all, so without it every row would be
+a placeholder.
+
+Two properties matter and are deliberate:
+
+* **No Photoshop round-trip.** Nothing is opened, so no document is created, no
+  `executeAsModal` is entered, and the user's unsaved work is never disturbed.
+* **One whole-file read per PSD, once.** UXP's `File.read` has no offset option,
+  so even the embedded thumbnail costs a full read (~20 MB here). Loads are
+  sequential and cached by `(path, size, mtime)`, so a re-render or a toast does
+  not re-read the list; an edit invalidates by mtime. Files over 128 MB are
+  skipped rather than allowed to stall the panel.
+
+Blobs are handed to the `<img>` through `URL.createObjectURL` (UXP's documented
+path for images), with a base64 data URL as the fallback; object URLs are revoked
+when a page is regenerated and when the plugin is destroyed.
+
+**Note the name.** The panel's per-psd-folder `kwikconfig.json` is a different
+file; this section is about the picture, not the config.
 
 ## Protocol stub and tests
 
