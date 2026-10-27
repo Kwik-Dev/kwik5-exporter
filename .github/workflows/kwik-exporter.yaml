@@ -1,0 +1,142 @@
+name: Deploy Kwik Exporter
+
+# Ported from kwiksher/kwik-visual-code/.github/workflows/kwik-exporter.yaml,
+# where the panel lived at develop/UXP/kwik-exporter. Three things changed with
+# the move into its own repository:
+#
+#  1. the build is at the repository root, so there is no `git checkout develop`
+#     and no working-directory juggling;
+#  2. `plugin/kwik/base-proj/` is generated and gitignored here (~67 MiB from
+#     copy_photoshop.sh + copy_solar2d.sh), so it has to be materialised from the
+#     template checkout before building — otherwise the bundle ships without the
+#     scaffolding every new project is created from, and fails only at runtime;
+#  3. the template checkout is cloned with the PAT up front, because it is both
+#     the source of that scaffolding and the push target.
+#
+# Manual only: this publishes the bundle every kwik project installs from.
+on:
+  workflow_dispatch:
+    inputs:
+      template_branch:
+        description: "kwik5-project-template branch to publish into"
+        required: false
+        default: develop
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-exporter-${{ github.event.inputs.template_branch }}
+  cancel-in-progress: false
+
+env:
+  TEMPLATE_REPO: kwiksher/kwik5-project-template
+  TEMPLATE_BRANCH: ${{ github.event.inputs.template_branch }}
+  TEMPLATE_DIR: ${{ github.workspace }}/kwik5-project-template
+  TARGET: ${{ github.workspace }}/kwik5-project-template/UXP/kwik-exporter
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout kwik5-exporter
+        uses: actions/checkout@v4
+
+      # Also used as the push target at the end, so it is cloned with the PAT.
+      # The PAT needs read AND write on TEMPLATE_REPO (fine-grained token, or a
+      # classic one with `repo`).
+      - name: Checkout kwik5-project-template
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.TEMPLATE_REPO }}
+          ref: ${{ env.TEMPLATE_BRANCH }}
+          path: kwik5-project-template
+          token: ${{ secrets.API_TOKEN_GITHUB }}
+          fetch-depth: 1
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20.x"
+
+      - name: Use Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.x"
+
+      - name: Install dependencies
+        run: |
+          bun install --frozen-lockfile
+          # patches/react-uxp-spectrum+0.1.10.patch adds the `style`/`autofocus`
+          # props the panel passes (Button, Menu, MenuItem). The postinstall hook
+          # applies it; re-running is a no-op and makes the dependency explicit.
+          bunx patch-package
+
+      # Generated, gitignored (~67 MiB, 658 files). scripts/check-base-proj.mjs
+      # fails `bun run build` when this is missing; running `prod` directly would
+      # not, which is exactly the silent-green bundle this step prevents.
+      - name: Materialise plugin/kwik/base-proj
+        run: |
+          export KWIK5_TEMPLATE_DIR="$TEMPLATE_DIR"
+          export KWIK5_TEMPLATE_SOLAR2D="$TEMPLATE_DIR/Solar2D"
+          export KWIK5_TEMPLATE_RESOURCE_DIR="$TEMPLATE_DIR/UXP/kwik-exporter/kwik/base-proj/Solar2D/lua_modules/kwiksher/resources/template"
+          ./copy_photoshop.sh
+          ./copy_solar2d.sh
+
+      - name: Test
+        run: bun run test:exporter
+
+      - name: Build (production)
+        run: bun run prod
+
+      # dist/ carries the packed main.js + manifest + icons; plugin/ carries the
+      # base-proj tree. The published folder is replaced wholesale rather than
+      # copied over, so a file deleted here does not linger in the template.
+      - name: Stage into the template
+        run: |
+          rm -rf "$TARGET"
+          mkdir -p "$TARGET"
+          cp -R dist/. "$TARGET"/
+          cp -R plugin/. "$TARGET"/
+
+      # The failure this guards against is a bundle that uploads happily and only
+      # breaks when a user runs `kwik new`: assert the pieces exist before pushing.
+      - name: Verify the bundle is complete
+        run: |
+          missing=0
+          for f in main.js manifest.json icons \
+                   kwik/base-proj/Solar2D/main.lua \
+                   kwik/base-proj/Solar2D/lua_modules/kwiksher/resources/template \
+                   kwik/base-proj/Photoshop/book; do
+            if [[ ! -e "$TARGET/$f" ]]; then
+              echo "::error::missing $f in the published bundle"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Commit and push to ${{ env.TEMPLATE_REPO }}
+        run: |
+          cd "$TEMPLATE_DIR"
+          git config user.name "kwiksher"
+          git config user.email "yamamoto@kwiksher.com"
+          git add -A UXP/kwik-exporter
+          if git diff --cached --quiet; then
+            echo "Nothing to publish: the bundle is unchanged."
+            exit 0
+          fi
+          git commit -m "Update kwik exporter"
+          git push origin "HEAD:$TEMPLATE_BRANCH"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Kwik Exporter"
+            echo ""
+            echo "- bundle: \`$(du -sh "$TARGET" 2>/dev/null | cut -f1 || echo '?')\`"
+            echo "- manifest version: \`$(node -p "require('./plugin/manifest.json').version" 2>/dev/null || echo '?')\`"
+            echo "- target: \`$TEMPLATE_REPO@$TEMPLATE_BRANCH\` → \`UXP/kwik-exporter\`"
+            echo "- commit: \`$GITHUB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"

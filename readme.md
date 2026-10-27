@@ -28,6 +28,30 @@ The copy scripts read a sibling checkout of `kwik5-project-template`
 (`~/GitHub/kwik5-project-template` by default). Override with
 `KWIK5_TEMPLATE_DIR`, `KWIK5_TEMPLATE_SOLAR2D` or `KWIK5_TEMPLATE_RESOURCE_DIR`.
 
+## Deploying the panel
+
+`.github/workflows/kwik-exporter.yaml` (ported from the `kwik-visual-code`
+workflow of the same name) builds the panel and publishes it into
+`kwiksher/kwik5-project-template` at `UXP/kwik-exporter`, which is where
+`kwik new` and `kwik update --exporter` take the bundle from. It is
+`workflow_dispatch` only — one click replaces what every kwik project installs.
+
+It runs `bun install` → `bunx patch-package` → `copy_photoshop.sh` +
+`copy_solar2d.sh` → `bun run test:exporter` → `bun run prod`, stages `dist/` and
+`plugin/` over the target folder, asserts the bundle actually contains
+`kwik/base-proj/**` (a bundle without it is green here and broken for the user),
+then commits `Update kwik exporter` to the template's `develop`.
+
+Two repository settings it needs:
+
+| setting | why |
+|---|---|
+| secret `API_TOKEN_GITHUB` | read **and** write on `kwiksher/kwik5-project-template`; a fine-grained token scoped to that repo is enough |
+| Actions enabled | the job is manual, so no push triggers, but the workflow must be allowed to run |
+
+`plugin/kwik/base-proj/` is materialised from the template checkout in the same
+run, because it is generated and gitignored here (see `.gitignore`).
+
 ## Run
 
 Load `dist/` with the Adobe UXP Developer Tool — **Add Plugin** → the
