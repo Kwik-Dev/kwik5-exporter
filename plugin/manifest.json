@@ -63,9 +63,9 @@
     },
     "launchProcess": {
         "schemes":
-            [ "https", "corona"],
+            [ "https", "corona", "vscode"],
         "extensions":
-            [ "",".xd", ".psd", "*.lua" ]
+            [ "",".xd", ".psd", "*.lua", ".json" ]
     }
   }
 }

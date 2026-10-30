@@ -204,6 +204,44 @@ sp-menu.psd-files-menu {
   overflow-y: auto;
 }
 
+/* Live page filter
+ *
+ * The field lives in the "Photoshop Files" button group, next to Open (App.tsx),
+ * and takes whatever width the Open button leaves. The count and the empty message
+ * are drawn by DroppableTable, under the folder heading and in the list itself.
+ */
+.button-group sp-textfield.psd-filter-field,
+sp-textfield.psd-filter-field {
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+
+.psd-filter-count {
+  display: block;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+/* The folder path above the list is also a control: clicking it opens the book's
+ * kwikconfig.json in VS Code. Only the affordance is added here — the heading
+ * keeps its Spectrum typography. */
+.psd-path {
+  /* inline-block: only the path text is a target, not the whole row */
+  display: inline-block;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.psd-path:hover {
+  opacity: 0.75;
+}
+
+.psd-filter-empty {
+  display: block;
+  padding: 8px 4px;
+  opacity: 0.75;
+}
+
 /* PSD rows in "Photoshop Files" (DraggableItem)
  *
  * The rows are sp-menu-items: that is what gives a selected row its checkmark and

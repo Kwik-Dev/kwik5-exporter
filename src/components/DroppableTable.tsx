@@ -13,6 +13,8 @@ import '../style.css';
 
 import { selectPSDs, setKwikConfig } from '../commands/selectPSDHandler';
 import { moveItem } from '../utils/pageOrder';
+import { isFile } from '../utils/storage';
+import { openInVSCode } from '../utils/vscode';
 
 export interface Props {
   files:any;
@@ -26,6 +28,13 @@ export interface Props {
   setGroups:any;
   /** Bumped when work finished; re-checks the previews without re-reading them. */
   thumbVersion?: number;
+  /**
+   * Text filter for the page list, owned by App because the field sits beside the
+   * "Open" button. It only narrows what is drawn: `items` stays the full, ordered
+   * page list, so every handler is still given the real page index — that index is
+   * the page order in the book, and filtering must never renumber it.
+   */
+  filter?: string;
 }
 
 /** Click vs double-click window, in ms. */
@@ -33,6 +42,14 @@ const CLICK_DELAY = 200;
 
 export const DroppableTable: React.FC<Props> =(props:Props)=> {
   const [items, setItems] = useState<any[]>([]);
+
+  const needle = (props.filter || '').trim().toLowerCase();
+
+  // Rows to draw, each paired with its position in the full list (the page index).
+  const visible = items
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => !needle || String(item && item.name).toLowerCase().includes(needle));
+
   // The preview embedded in each .psd, read in the background (sequential: one
   // whole-file read per row). Rows paint immediately and fill in as they land.
   const thumbs = usePsdThumbnails(props.files, props.psdFolder, props.thumbVersion || 0);
@@ -160,6 +177,27 @@ export const DroppableTable: React.FC<Props> =(props:Props)=> {
     void openDocument(idx);
   };
 
+  /**
+   * Click on the folder path: edit this book's `kwikconfig.json` in VS Code.
+   *
+   * A missing file is written first (from the current page order) rather than
+   * opening an editor on a path that does not exist — an empty or absent config
+   * would drop the saved order on the next scan.
+   */
+  const openKwikConfig = async () => {
+    const folder: any = props.psdFolder;
+    if (!folder || !folder.nativePath) return;
+    const configPath = String(folder.nativePath).replace(/[\\/]+$/, '') + '/kwikconfig.json';
+    try {
+      if (!(await isFile('kwikconfig.json', folder))) {
+        await setKwikConfig(folder, itemsRef.current, null, props.projectFolder);
+      }
+      await openInVSCode(configPath);
+    } catch (e) {
+      console.warn('exporter: cannot open kwikconfig.json', e);
+    }
+  };
+
   const handleDragStart = (idx: number) => {
     dragFrom.current = idx;
   };
@@ -193,13 +231,24 @@ export const DroppableTable: React.FC<Props> =(props:Props)=> {
 
   return (
     <>
-    <sp-heading size="XXS">{props.psdFolder?props.psdFolder.nativePath.replace(props.projectFolder.nativePath,""):""}</sp-heading>
+    {/* The path doubles as the way into the book's config file: click it to edit
+        kwikconfig.json (the page order lives there) in VS Code. */}
+    <div
+      className="psd-path"
+      title="Edit kwikconfig.json in VS Code"
+      onClick={() => { void openKwikConfig(); }}
+    >
+      <sp-heading size="XXS">{props.psdFolder?props.psdFolder.nativePath.replace(props.projectFolder.nativePath,""):""}</sp-heading>
+    </div>
+    {needle && (
+      <sp-detail class="psd-filter-count">{visible.length} of {items.length} pages</sp-detail>
+    )}
     {/* sp-menu multiple: the checkmark for a selected row and the Spectrum text
         colour come from it, so the rows are menu items (see DraggableItem).
         Sized by CSS, not inline: the panel is resizable, and a 300x400px list
         stayed put while everything around it reflowed. */}
     <sp-menu multiple slot="options" class="psd-files-menu">
-    {items.map((item, idx) => (
+    {visible.map(({ item, idx }) => (
       // Keyed by name, not by position: after a reorder React should move the
       // row (with its thumbnail) rather than rewrite the row that happens to sit
       // at that index.
@@ -218,6 +267,9 @@ export const DroppableTable: React.FC<Props> =(props:Props)=> {
           />
       </div>
     ))}
+    {items.length > 0 && visible.length === 0 && (
+      <sp-detail class="psd-filter-empty">No page matches “{(props.filter || '').trim()}”.</sp-detail>
+    )}
     </sp-menu>
     </>
   );

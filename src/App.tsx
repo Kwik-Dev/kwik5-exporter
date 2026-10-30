@@ -131,6 +131,15 @@ const App: React.FC<any> = () => {
 
   const [bookFolder, setBookFolder] = useState({nativePath:'please set a folder of a book under App'});
   const [isAll, setIsAll]           = useState(false)
+  // Page-list filter. It lives here rather than in DroppableTable because the
+  // field sits beside the "Open" button, above the list.
+  const [psdFilter, setPsdFilter]   = useState('')
+  // Remounts the (uncontrolled) field on Clear, which is how its text is emptied.
+  const [psdFilterEpoch, setPsdFilterEpoch] = useState(0)
+  const clearPsdFilter = () => {
+    setPsdFilter('')
+    setPsdFilterEpoch((epoch) => epoch + 1)
+  }
   const [textRange, setTextRange]   = useState("")
   const [projectName, setProjectName] = useState("Kwik5 Proj")
   const [bookName, setbookName]     = useState("book")
@@ -633,9 +642,18 @@ const publishAssets = async (event) =>{
           <sp-heading size="XXS">Photoshop Files</sp-heading>
           <div className="button-group">
             <ActionButton onClick={() => selectPSDFolder(true)} className="action-button--primary">Open</ActionButton>
+            <Textfield
+              key={psdFilterEpoch}
+              className="psd-filter-field"
+              placeholder="Filter pages…"
+              onInput={(e: any) => setPsdFilter(e && e.target ? e.target.value : '')}
+            />
+            {psdFilter && (
+              <ActionButton quiet onClick={clearPsdFilter}>Clear</ActionButton>
+            )}
           </div>
 
-        <DroppableTable projectFolder = {projectFolder} files={psds} psdFolder={psdFolder} setSelections = {setSelections} setFiles = {setDndSorted} selected={isAll?true:null} bookFolder={bookFolder} setGroups={setGroups} thumbVersion={thumbVersion} />
+        <DroppableTable projectFolder = {projectFolder} files={psds} psdFolder={psdFolder} setSelections = {setSelections} setFiles = {setDndSorted} selected={isAll?true:null} bookFolder={bookFolder} setGroups={setGroups} thumbVersion={thumbVersion} filter={psdFilter} />
 
         </div>
 
