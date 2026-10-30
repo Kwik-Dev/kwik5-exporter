@@ -273,10 +273,6 @@ const App: React.FC<any> = () => {
     //dialog
     if (!newProjectDialog) {
       newProjectDialog = document.createElement("dialog");
-      // newProjectDialog.style.backgroundColor = '#464647';
-      newProjectDialog.style.backgroundColor = '#464647';
-      newProjectDialog.style.color = '#cccccc';
-      newProjectDialog.style.border = '1px solid #464647';
       ReactDOM.render(<NewProjectPopup dialog={newProjectDialog} projectFolder = {projectFolder} setProjectFolder={setProjectFolder} />, newProjectDialog);
     }
     document.body.appendChild(newProjectDialog);
@@ -306,9 +302,6 @@ const App: React.FC<any> = () => {
   // Add this function for the New Book dialog
   const newProjectBook = async () => {
     let dialog = document.createElement("dialog") as any;
-    dialog.style.backgroundColor = '#464647';
-    dialog.style.color = '#cccccc';
-    dialog.style.border = '1px solid #464647';
     let bookNameInput = "";
 
     const DialogContent = ({ dialog }: { dialog: HTMLDialogElement }) => {
@@ -378,9 +371,6 @@ const App: React.FC<any> = () => {
     if (isMessageOnce){
       if (!messageDialog) {
         messageDialog = document.createElement("dialog");
-        messageDialog.style.backgroundColor = '#464647';
-        messageDialog.style.color = '#cccccc';
-        messageDialog.style.border = '1px solid #464647';
         ReactDOM.render(<MessagePopup dialog={messageDialog} />, messageDialog);
       }
       document.body.appendChild(messageDialog);
@@ -402,9 +392,6 @@ const App: React.FC<any> = () => {
       //dialog
       if (!publishDialog) {
         publishDialog = document.createElement("dialog");
-        publishDialog.style.backgroundColor = '#464647';
-        publishDialog.style.color = '#cccccc';
-        publishDialog.style.border = '1px solid #464647';
         ReactDOM.render(<PublishPopup dialog={publishDialog} bookFolder = {bookFolder} setBookFolder={setBookFolder} />, publishDialog);
       }
       document.body.appendChild(publishDialog);
@@ -466,9 +453,6 @@ const publishAssets = async (event) =>{
     if (isMessageOnce){
       if (!messageDialog) {
         messageDialog = document.createElement("dialog");
-        // messageDialog.style.backgroundColor = '#464647';
-        // messageDialog.style.color = '#cccccc';
-        // messageDialog.style.border = '1px solid #464647';
         ReactDOM.render(<MessagePopup dialog={messageDialog} />, messageDialog);
       }
       document.body.appendChild(messageDialog);

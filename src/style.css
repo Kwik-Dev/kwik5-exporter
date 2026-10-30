@@ -116,12 +116,27 @@ sp-checkbox {
   padding: 0 20px;
 }
 
-/* Dialog styling */
+/* Dialog styling
+ *
+ * Background and text come from the host theme, not from a hard-coded colour or
+ * from `--spectrum-global-color-gray-*`. Those spectrum globals are only defined
+ * once a spectrum theme scale is loaded; in a panel they can be missing, so the
+ * dialog fell back to a near-white `#fafafa` and sat in a dark panel like a
+ * foreign window. Photoshop publishes `--uxp-host-*` for exactly this, and it
+ * tracks the user's theme (darkest / dark / light / lightest) automatically.
+ * The fallbacks are the dark values this plugin used to set inline on each
+ * dialog, so an older host without the variables still looks right.
+ *
+ * Do not set background/color inline on a dialog again (App.tsx used to): inline
+ * styles beat this rule, which is how the two "Export PNG Check" dialogs ended up
+ * with different colours.
+ */
 dialog {
-  border: none;
+  border: 1px solid var(--uxp-host-border-color, transparent);
   border-radius: 8px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
-  background: var(--spectrum-global-color-gray-75, #fafafa);
+  background: var(--uxp-host-background-color, #464647);
+  color: var(--uxp-host-text-color, #cccccc);
 }
 
 dialog::backdrop {
