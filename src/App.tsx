@@ -222,7 +222,7 @@ const App: React.FC<any> = () => {
       console.log(path)
       const fs = storage.localFileSystem;
       try{
-        // const docFolder = await fs.getEntryWithUrl("file:/Users/ymmtny/Documents");
+        // const docFolder = await fs.getEntryWithUrl("file:<PATH_TO_HOME>/Documents");
         // console.log(docFolder)
         const bookFolder = await fs.getEntryWithUrl(`file:${path}`);
         //const bookFolder = await fs.getFolder(`file:/${path}`);
@@ -742,7 +742,7 @@ const publishAssets = async (event) =>{
           <sp-textfield
             class="custom-width"
             value={projectFolder.nativePath}
-            placeholder="/Users/ymmtny/Documents/GitHub/kwik-visual-code/sample-projects"
+            placeholder="/Users/me/Documents/MyBook"
           />
         </div>
 

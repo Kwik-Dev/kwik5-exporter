@@ -20,10 +20,10 @@ import {getPathsAndPoints} from '../photoshop/getPathPoints';
 import {exportPaths} from '../photoshop/exportPaths';
 
 
-// const path = "/Users/ymmtny/Documents/GitHub/kwik-visual-code/test/src";
-const path = "/Users/ymmtny/Documents/GitHub/kwik-visual-code/develop/Solar2D/kwik-editor-proj/Solar2D";
+// const path = "<PATH_TO_HOME>/Documents/GitHub/kwik-visual-code/test/src";
+const path = "<PATH_TO_HOME>/Documents/GitHub/kwik-visual-code/develop/Solar2D/kwik-editor-proj/Solar2D";
 const pathBook = path +"/App/book"
-const pathPSD = "/Users/ymmtny/Documents/GitHub/kwik-visual-code/sample-projects/kwikTheCat/story";
+const pathPSD = "<PATH_TO_HOME>/Documents/GitHub/kwik-visual-code/sample-projects/kwikTheCat/story";
 //
 let orientation = 'landscape';
 let distFolder // this is Solar2D root

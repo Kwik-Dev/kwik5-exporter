@@ -210,3 +210,13 @@ portable to a real server.
 * `typings-25.0/` is currently unreferenced (`tsconfig.json` has it commented out
   while `@types/photoshop` is a dependency) — one of the two should go.
 * `cc-ext-uxp-types/` is a vendored copy of `@adobe/cc-ext-uxp-types@7.3.1`.
+
+## Licence
+
+MIT — see [`LICENSE`](LICENSE). The exporter is free and open source: it is the Photoshop half of
+an OSS toolchain (D2), not a paid product.
+
+Vendored, with their own licence files kept in place:
+
+* `typings-25.0/` — Adobe XD typings, MIT (`typings-25.0/LICENSE`).
+* `cc-ext-uxp-types/` — `@adobe/cc-ext-uxp-types@7.3.1`, Apache-2.0 (`cc-ext-uxp-types/LICENSE`).

@@ -196,7 +196,7 @@ export async function publishCode (bookFolder) {
   //
 
     /*
-    (base) ymmtny@kwiksher mui-tool_tmp % tree
+    (base) you@mac mui-tool_tmp % tree
     .
     ├── commands
     │   └── editor
