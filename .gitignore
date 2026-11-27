@@ -11,14 +11,23 @@ dist/
 node_modules/
 
 # --- generated: materialised from kwik5-project-template --------------------
-# plugin/kwik/base-proj/ is a byte-for-byte copy of the sibling template repo,
-# produced by copy_photoshop.sh + copy_solar2d.sh (~67 MiB, 658 files).
-# Re-create it with:
+# plugin/kwik/base-proj/ is copied out of the sibling template repo by
+# copy_photoshop.sh and copy_solar2d.sh — the copies cover a selected subset
+# (Photoshop book/icon, the Solar2D app tree, lua_modules, Scripts/*.reg).
+# ~67 MiB, 658 files. Re-create it with:
 #   ./copy_photoshop.sh && ./copy_solar2d.sh
-# (override KWIK5_TEMPLATE_DIR / KWIK5_TEMPLATE_SOLAR2D to point elsewhere)
+# (override KWIK5_TEMPLATE_DIR / KWIK5_TEMPLATE_SOLAR2D / KWIK5_TEMPLATE_RESOURCE_DIR)
+# `npm run build` fails loudly via scripts/check-base-proj.mjs if it is absent.
 plugin/kwik/base-proj/
 
+# the mailbox the `stub:mailbox` script drives, inside the repo
+.kwik-exporter-stub/
+
 # --- scratch ----------------------------------------------------------------
+# NOTE: patches/ IS tracked — react-uxp-spectrum+0.1.10.patch is required by the
+# build and applied by the postinstall hook. patches_backup/ is only the stale
+# manual backup of the patched .d.ts files; once you are sure you do not need it,
+# delete the directory and this line.
 patches_backup/
 .DS_Store
 *.log

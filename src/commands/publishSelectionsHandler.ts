@@ -7,6 +7,21 @@ import {initOutFolder} from './publishCodeHandler'
 
 const executeAsModal = require("photoshop").core.executeAsModal;
 
+/**
+ * reasonOf — something a caller can act on, for any shape of throw.
+ *
+ * The generic String(e) turns a thrown object without a message into
+ * "[object Object]" and a bare `throw null` into "null", both of which read like
+ * an explanation while explaining nothing.
+ */
+const reasonOf = (e: any): string => {
+  if (e && e.message) return String(e.message)
+  if (e === null || e === undefined) return "no reason given"
+  const text = String(e)
+  if (text !== "[object Object]") return text
+  try { return JSON.stringify(e) } catch (_) { return "unprintable error object" }
+}
+
 export const publishSelectionsHandler = async (props, srcFolder, outFolder): Promise<string>  => {
 
   let selections = props.selections.filter(item=>item.selected);
@@ -53,7 +68,12 @@ export const publishSelectionsHandler = async (props, srcFolder, outFolder): Pro
 
   }catch(e){
     console.log(e)
-    return "Error in publish all"
+    // Carry the reason out. The caller only ever sees this string, and a bare
+    // "Error in publish all" turned a precise Photoshop error - "saveDocumentSelection
+    // may modify the state of Photoshop. Such events are only allowed from inside a
+    // modal scope" - into a hunt through this console. Keep the leading "Error":
+    // the CLI keys off it to tell a returned failure from a success.
+    return `Error in publish all: ${reasonOf(e)}`
   }
 }
 

@@ -32,6 +32,12 @@ import { GroupsTable} from './components/GroupsTable'
 import { unmergeHandler, unmergeCancelHandler, initListener as groupsInit, loadUnmergedGroups } from './commands/groupsHandler'
 
 import {readHistory,writeHistory, getFolder} from './utils/storage'
+import { start as startExporter, stop as stopExporter, readKwikConfig, sessionForRoot, entryOrNull } from './exporter'
+
+// What `projectFolder` holds until the user picks one. Starting the exporter on
+// this string would create (or fail to create) a folder named after it at the
+// volume root, once a second, forever.
+const NO_PROJECT = 'please set a kwik project folder'
 
 //import { SortSampleApp } from './components/SortSampleApp';
 
@@ -114,7 +120,10 @@ const App: React.FC<any> = () => {
   const [psds, setPSDs]                   = useState([])
   const [selections, setSelections]       = useState([])
   const [psdFolder, setPSDFolder]         = useState()
-  const [projectFolder, setProjectFolder] = useState({nativePath:'please set a kwik project folder'})
+  // The sentinel is compared against, not merely checked for emptiness: the
+  // exporter client below must not start polling a path that only means
+  // "the user has not chosen anything yet".
+  const [projectFolder, setProjectFolder] = useState({nativePath: NO_PROJECT})
   // const [solar2DFolder, setSolar2DFolder] = useState({nativePath:'please set a Solar2D folder'})
 
 
@@ -122,12 +131,24 @@ const App: React.FC<any> = () => {
 
   const [bookFolder, setBookFolder] = useState({nativePath:'please set a folder of a book under App'});
   const [isAll, setIsAll]           = useState(false)
+  // Page-list filter. It lives here rather than in DroppableTable because the
+  // field sits beside the "Open" button, above the list.
+  const [psdFilter, setPsdFilter]   = useState('')
+  // Remounts the (uncontrolled) field on Clear, which is how its text is emptied.
+  const [psdFilterEpoch, setPsdFilterEpoch] = useState(0)
+  const clearPsdFilter = () => {
+    setPsdFilter('')
+    setPsdFilterEpoch((epoch) => epoch + 1)
+  }
   const [textRange, setTextRange]   = useState("")
   const [projectName, setProjectName] = useState("Kwik5 Proj")
   const [bookName, setbookName]     = useState("book")
   const [withSample, setWithSample] = useState(true); //only create Photoshop folder wi/o landscape/portrait.psd
   const [groups, setGroups]         = useState([])
   const [toastMessage, setToastMessage] = useState("")
+  // Bumped when an exporter command finishes, so the file list re-checks its
+  // previews (mtime-cached: only pages that actually changed are re-read).
+  const [thumbVersion, setThumbVersion] = useState(0)
 
   const showToastLocal = (message, options = {}) => {
     setToastMessage(message);
@@ -520,17 +541,47 @@ const publishAssets = async (event) =>{
   // should call it now?
   const init =  async ()=>{
     //
-    const folder = await selectProjectFolderHandler(false);
-    if (folder && folder.nativePath.length> 0 ){
-      console.log("@", folder.nativePath)
-      setProjectFolder(folder);
-    }else{
-      console.log("## something wrong to get project Folder")
+    // kwik.json first (src/exporter/config.ts). Another process — the CLI, an
+    // agent — can write {"root": …} before the panel is ever opened, and the
+    // user who then opens it should land in that project instead of in a folder
+    // picker. The persisted tokens below are the fallback, and are unchanged for
+    // everyone who never writes the file.
+    const config = await readKwikConfig().catch(() => null);
+    const open = config && config.root ? await sessionForRoot(config.root).catch(() => null) : null;
+    // The path in the file is only as good as the folder behind it: a project
+    // that was moved or deleted must fall through to the picker, not leave the
+    // panel rendering on a null entry.
+    const restoredRoot = open && open.root ? await entryOrNull(open.root) : null;
+    const restored = restoredRoot ? open : null;
+
+    if (restored) {
+      console.log("@ kwik.json", restored.root);
+      setProjectFolder(restoredRoot);
+      setHistory(await readHistory(restored.root));
+    } else {
+      const folder = await selectProjectFolderHandler(false);
+      if (folder && folder.nativePath.length> 0 ){
+        console.log("@", folder.nativePath)
+        setProjectFolder(folder);
+      }else{
+        console.log("## something wrong to get project Folder")
+      }
+      if (folder && folder.nativePath) setHistory(await readHistory(folder.nativePath));
     }
-    await selectPSDFolder(false)
-    await selectBookFolder(false)
-    const data = await readHistory(folder.nativePath)
-    setHistory(data)
+
+    // Each folder independently: a config that carries the root but not the psd
+    // folder should still fall back to its token, not lose everything.
+    if (restored && restored.psdFolder) {
+      await selectPSDs(setPSDs, setPSDFolder, restored.psdFolder);
+    } else {
+      await selectPSDFolder(false);
+    }
+
+    if (restored && restored.bookFolder) {
+      setBookFolder(restored.bookFolder);
+    } else {
+      await selectBookFolder(false);
+    }
   }
 
   /// jest runCLI is called from /src/controllers/PanelController.js, you can use nanostore to pass functions/props
@@ -540,6 +591,41 @@ const publishAssets = async (event) =>{
     init()
     // $e2e.set({"init":init, "psds":null});
   }, []); // [props.files, props.selected]
+
+  // The exporter client polls whichever project folder the panel is on, so the
+  // CLI can drive this panel without the user clicking anything (kwik5-CLI
+  // SPEC section 28, PROTOCOL.md section 2). It lives here rather than in
+  // main.js because it needs the resolved project folder, and it is stopped on
+  // unmount so two panels never race for one command.
+  const exporterRoot =
+    projectFolder && projectFolder.nativePath && projectFolder.nativePath !== NO_PROJECT
+      ? projectFolder.nativePath
+      : "";
+  useEffect(() => {
+    if (!exporterRoot) return;
+    startExporter(exporterRoot, {
+      onCommand: (verb, id) => console.log("exporter: running", verb, id),
+      onResult: (verb, ok, message) => {
+        showToastLocal(`${verb} ${ok ? 'done' : 'failed'}${ok || !message ? '' : ': ' + message}`);
+        if (ok) setThumbVersion((v) => v + 1);
+      },
+      // kwik.json was rewritten by another process: the client followed it, so
+      // the panel follows the client. The comparisons are by path because each
+      // resolution produces a new Entry object for the same folder — without
+      // them every update would look like a change and restart the client.
+      onConfig: async (open) => {
+        if (open.root && open.root !== exporterRoot) {
+          const root = await entryOrNull(open.root);
+          if (root) setProjectFolder(root);
+        }
+        if (open.psdFolder) await selectPSDs(setPSDs, setPSDFolder, open.psdFolder);
+        if (open.bookFolder) {
+          setBookFolder((prev) => (prev && prev.nativePath === open.bookFolder.nativePath ? prev : open.bookFolder));
+        }
+      },
+    }).catch((e) => console.warn("exporter: cannot start the client", e));
+    return () => stopExporter();
+  }, [exporterRoot]);
 
 
   // useEffect(() => {
@@ -556,9 +642,18 @@ const publishAssets = async (event) =>{
           <sp-heading size="XXS">Photoshop Files</sp-heading>
           <div className="button-group">
             <ActionButton onClick={() => selectPSDFolder(true)} className="action-button--primary">Open</ActionButton>
+            <Textfield
+              key={psdFilterEpoch}
+              className="psd-filter-field"
+              placeholder="Filter pages…"
+              onInput={(e: any) => setPsdFilter(e && e.target ? e.target.value : '')}
+            />
+            {psdFilter && (
+              <ActionButton quiet onClick={clearPsdFilter}>Clear</ActionButton>
+            )}
           </div>
 
-        <DroppableTable projectFolder = {projectFolder} files={psds} psdFolder={psdFolder} setSelections = {setSelections} setFiles = {setDndSorted} selected={isAll?true:null} bookFolder={bookFolder} setGroups={setGroups} />
+        <DroppableTable projectFolder = {projectFolder} files={psds} psdFolder={psdFolder} setSelections = {setSelections} setFiles = {setDndSorted} selected={isAll?true:null} bookFolder={bookFolder} setGroups={setGroups} thumbVersion={thumbVersion} filter={psdFilter} />
 
         </div>
 

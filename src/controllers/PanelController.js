@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactDOM from "react-dom";
+import { startFromPersisted } from "../exporter";
 // import { runCLI } from '../tests';
 
 const PanelController = (component, { menuItems = [], invokeMenu = () => {} }) => {
@@ -27,6 +28,11 @@ const PanelController = (component, { menuItems = [], invokeMenu = () => {} }) =
         attachment.appendChild(root);
       }
       console.log("Panel shown")
+      // Showing the panel is the other moment to resume: this hook runs every
+      // time it is shown, including after a reload, and it is the point at which
+      // the user expects the thing to work. NOT awaited - these hooks have a
+      // 300 ms budget from manifest v5.
+      startFromPersisted().catch((e) => console.warn("exporter: cannot resume polling", e));
       //
       // unit testing with jest
       //runCLI();

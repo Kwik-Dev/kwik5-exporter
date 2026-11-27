@@ -1,323 +1,212 @@
-TODO types changes in adobe/react-spectrum
-
-  https://stackoverflow.com/questions/51405305/editing-code-of-react-npm-modules-in-node-module-folder
-    ```
-    /react-uxp-spectrum/dist/Menu.d.ts
-    /react-uxp-spectrum/dist/Button.d.ts
-    /react-uxp-spectrum/dist/MenuItem.d.ts
-    ```
-
-    - npx patch-package react-uxp-spectrum
-
-npm install --save @types/photoshop ts-loader typescript
-
-https://kawano-shuji.com/justdiary/2021/11/30/photoshop-uxp-typescript/
-
-https://developer-stage.adobe.com/photoshop/uxp/2022/guides/uxp_guide/uxp-misc/manifest-v4/photoshop-manifest/
-
-
-## Kwik Editor
-
-### Help instructions
-1. New App
-
-	please create folder in Photoshop.
-	```
-	 Photoshop/appName
-	```
-
-1. New Page
-
-	please create a new .psd in Photoshop/appName folder
-
-	```
-	 Photoshop/appName/page01.psd
-	```
-
-
-1. New Layer Image for App > book01 > page01
-
-	please create a new layer in .psd
-
-1. Export in Kwik UXP plugin
-	- open Kwik UXP plugin
-	- export .psd to Solar2D/src/App/appName/
-
-### Commands
-- list entries in App
-
-	App > book01 > page01
-
-	- tab for components
-		- list entries
-		- select an entry
-
-	- tab for comands
-		- list entries
-		- select an entry
-
-- CRUD Props for component/command
-	- Props panel
-		- Update
-			- update the props in the model table in runtime?
-			- output .lua
-			- reload to back the panel
-		- OK
-			- close the panel
-			- reload
-		- Cancel
-
-- publish for App  or App/book01 or App/book01/page01
-	- select all checkbox
-	- options
-		- images
-		- layer props
-
-> Normally a CRMD Compnent updates App/book01/models and renderer .lua files for components and commands so that the state of App/book01 are ready for preview lively.
-
-#### .json
-
-- models/book01/
-	- index.json
-	- commands/action.json
-	- components/layer_image.json
-
-#### .lua
-
--  models/book01.lua
--  commands/book01/action.lua
--  components/book01/layer_image.lua
-
-
-> If manually code/assets are added, use Publish commands to render App/book01/models/book01.lua
-## Assets
-
-- copy spritesheet, audio, video etc files to App/bookName/assets or assets/
-- add language code folder for additional, for example fr.lproj for French language
-
-
-Kwik Editor in the simulator
--	select an audio to play
-	-  .json/.lua are generated in models/page01/components
-## UXP
-
-1. layers - images
-
-	1. select layerGroup and choose export children or not
-
-		if yes, create components/docName/groupName
-
-		- put index.lua
-		- put layerName.lua
-		- create groupName folder in assets/images/docName
-
-		⭐️ Code first apporoach for components
-
-	-  export layers
-
-		if components/docName/groupName then
-			index.lua if not, create else not overwrite end
-			layerName.lua
-		end
-
-	-  export images
-
-		if assets/images/docName/groupName then
-			generate .png @2x, @4x
-		end
-
-## Kwik Editor
-
-1. types for components
-
-	1. create .json of Props in models/components/docName
-	1. render .lua to components/docName folder
-
-1. events for commands
-
-	1. create .json of Props in models/events/docName
-	1. render .lua or layerName/.lua to commands/docName folder
-
-
-Publish
-
-- export layers
-- export images
-- export types
-- export events
-
-	we may update models/scene.lua immeditatly with each export
-
-	- model/scene.json
-	- modesl/docName.lua
-
-> .json for props and .lua are published at the same time.
-
-## Manually commands & components
-
-- Add .lua (Code first, next generate model)  to components or commndas folder at the root of src folder⭐️
-
-	```
-	├── App
-	│   ├── book01
-	│      ├── assets
-	│      ├── components
-	│      │   └── pag01
-	│      └── models
-	├── commands
-	├── components
-	│   ├── book01
-	│       └── page01
-	│           └── handmade.lua
-
-	```
-
-	1. edit props in .lua.
-
-	1. run tools/generate
-
-
-	> you may add .lua under src/App/bookName folder if never use UXP plugin. UXP export will delete them if same name of layer exists in .psd
-
-	#### Output
-
-	> .json files could be useful for a UXP plugin to edit props in GUI.
-	> can we generate it by reading Props from each .lua?
-	>    see Application.createUI
-	>    see components/kwik/scene.lua getEvents()
-
-	>    for a tool to read .lua, it maybe prepare dummy require for Application or compents.kwik.layer_xxx
-
-	>    or editing mode to run in the simulator to select a target component/event
-	>    and next to show a props for the component, then submit to output .json
-	>    finally render(update) .lua with .json. Auto reload back to the state with the updated Props.
-
-
-	- scene.json and models/scene.lua
-	- models/docName
-		- /commands
-
-			act_erase.json
-
-		- /comonents
-
-			button_image_animation.json
-
-	we also generate assets/images/docName/subfolder for exporting images in UXP
-
-	> if you create a new layer component in .lua, you need to add the new layer to .psd manually.
-
-- (optional) Edit models/scene.lua (Model first, next scaffold code)
-    ```
-	layer
-		events
-		types
-	```
-
-	run tools/scaffolld read scene.lua to copy
-
-	- commands/base.lua
-	- components/base.lua
-
-	to the destinitation with a name
-		- if subfoler, put index.lua
-
----
-
-```mermaid
-graph LR
-
-book01(App/book01/Files <br> folders for layer group) -. open .-> sim(Simulator <br> edit > book01.page01)
-
-Photoshop -.uxp generate.-> book01
-
-sim -.update .-> book01
-
-````
-
-Create a folder for a layer group so that UXP plugin ouput images for entries of a layer group.
-
-
-```mermaid
-graph TB
-
-subgraph Simulator/book01/page01
-	Editor[Kwik Live Edit <br> CRUD components <br> CRUD commands]
-	Editor -.json.-> Renderer
-end
-
-subgraph App/book01/Files
-	custom(custom/book01/components/)
-	app01(assets/images <br> components/layer_image)
-	app02(commands)
-	app03(components/layer_animation etc)
-	app01---app02
-	app01---app03
-end
-
-subgraph Photoshop
-	subgraph book01
-		psd1[ page01 layers]
-		psd2[ page02 layers]
-	end
-
-	subgraph book02
-		psd21[ page01 layers]
-		psd22[ page02 layers]
-	end
-
-end
-
-psd1 -. layers .-> UXP
-
-
-UXP -.png/lua/json.-> app01
-app01 -. folders' for layer group .-> UXP
-
-
-Renderer -.json/lua.-> app01
-Renderer -.json/lua.-> app02
-Renderer -.json/lua.-> app03
-
-````
-
-### Renderer outputs
-- models/docName/
-	- index.json
-	- commands/ .json
-	- components/ .json
-
--  models/docName.lua
--  commands/docName/ .lua
--  components/docName/ .lua
-
-
-	> components/.json can be updated from .lua but not commands.json
-
-
-### Lock/Unlock editing .lua
-
-Props of .lua has a property for read only. You can manually edit .lua and then enable readOnly true. Then Editor shows it in read-only mode.
-### use cases
-
-1. Export images for entries of a layer group.
-
-	1. UXP exports App/book01/Files from book01.psd
-	1. Open it Solar2D simulator. Kwik Live Edit is available.
-		1. Update a layer group Props for generate images for entries
-	1. Back to UXP to export images
-
-
-1. A layer in .psd is deleted
-
-	1. UXP exports App/book01/Files from book01.psd
-		1. compare scene.model
-		1. remove related files
-
-	> this would delete a component injected manually too. So use custom/components/ folder to add a component manually.
-
-	> (TODO) Renderer to iterate through custom folder to append a custom enry with an attribute custom = true to models/docName.lua
-
-	> Alternatively,  a file named components/xxx-custom.lua is not removed.lua.
-
-1. Export images only from UXP
+# Kwik Exporter
+
+The Photoshop UXP panel that drives a Kwik book build: it walks a `.psd`, exports
+layers and images, renders the Solar2D `components/`/`models/` Lua, and keeps the
+project's `index.lua` in step.
+
+* Plugin id / version: `com.kwiksher.kwik5.exporter` / `0.1.0` (`plugin/manifest.json`)
+* Ships as a `.ccx`; `kwik5-CLI` downloads the published copy into a project's `UXP/`
+* Wire contract with the CLI: **[`PROTOCOL.md`](./PROTOCOL.md)**
+* Source layout: `src/` (panel + Photoshop work), `plugin/` (manifest, icons, the
+  generated `base-proj/` bundle), `dev/rest-stub/` (offline protocol tests)
+
+## Build
+
+```bash
+bun install                 # also runs patch-package (see patches/)
+./copy_photoshop.sh         # materialise plugin/kwik/base-proj/ …
+./copy_solar2d.sh           # … from ~/GitHub/kwik5-project-template
+bun run build               # webpack → dist/, then copies plugin/kwik/** into dist/kwik
+```
+
+`plugin/kwik/base-proj/` is **generated and gitignored** (~67 MiB). A fresh clone
+must run the two `copy_*.sh` scripts before building; `npm run build` fails loudly
+if it is missing (`scripts/check-base-proj.mjs`) because webpack would otherwise
+happily ship a bundle without it.
+
+The copy scripts read a sibling checkout of `kwik5-project-template`
+(`~/GitHub/kwik5-project-template` by default). Override with
+`KWIK5_TEMPLATE_DIR`, `KWIK5_TEMPLATE_SOLAR2D` or `KWIK5_TEMPLATE_RESOURCE_DIR`.
+
+## Run
+
+Load `dist/` with the Adobe UXP Developer Tool — **Add Plugin** → the
+`dist/manifest.json` → **Load** — then open **Plugins ▸ Kwik Exporter**. To test
+what a user gets, use UDT's **Package** action to produce a `.ccx` and
+double-click it; there is no packer in this repo, and the `.ccx` sitting in the
+repo root predates `src/exporter/`, so do not install that one.
+
+The end-to-end procedure, including the failure paths, is
+`kwik5-CLI/docs/EXPORTER-TESTING.md`.
+
+## Driving the panel from the CLI (the mailbox)
+
+`kwik5-CLI`'s `kwik exporter …` commands drive this panel through a **mailbox**:
+the CLI writes a command file into the open project's `.kwik/exporter/outbox/`
+and the panel answers in `inbox/`. No socket, no port, no network permission —
+a UXP plugin cannot listen, and a directory needs no permission at all. The wire
+contract is [`PROTOCOL.md`](./PROTOCOL.md).
+
+`src/exporter/` implements the panel's half:
+
+| File | What it does |
+|---|---|
+| `protocol.ts` | the pure decision logic (envelope, command selection, id rule) — no UXP imports, so it is tested headlessly |
+| `mailbox.ts` | the file I/O: temp-file-then-rename writes, reading the outbox, the heartbeat |
+| `verbs.ts` | what each verb does, adapted onto the panel's existing handlers |
+| `client.ts` | the three timers: heartbeat every 1 s, poll every 500 ms, config watch every 2 s |
+| `config.ts` | `kwik.json` — the last opened folders, in the plugin's data folder |
+| `photoshop/psdThumbnail.ts` | the preview embedded in a .psd (pure parser, tested headlessly) |
+| `photoshop/psdThumbnails.ts` | reading it, caching it, and handing out an `<img src>` |
+
+It starts when the panel knows its project folder (`src/App.tsx`) and stops on
+plugin unload. A command past its deadline is skipped: the CLI has already
+reported that timeout, so running it would be work nobody is waiting for.
+
+**It resumes after a reload.** There is no UXP refresh entrypoint to hook —
+Photoshop defines no custom entrypoints — but a UDT reload is just unload + load,
+so `plugin.create()` runs again. That and `PanelController.show()` both call
+`startFromPersisted()`, which picks up the root the client last polled, remembered
+in `localStorage` under `kwik-exporter-root` (including a root set by
+`project.open`). A reload therefore needs no re-opening, and the CLI keeps working
+with the panel closed — which is the point of a mailbox.
+
+## `kwik.json` — the last opened folders
+
+The exporter keeps the three folders a session needs — project root, Photoshop
+(`psdFolder`) and Solar2D book (`bookFolder` / `book`) — in a file another
+process can read *and write*:
+
+```
+plugin-data:/kwik.json
+# macOS   ~/Library/Application Support/Adobe/UXP/PluginsStorage/PHSP/<ver>/<channel>/com.kwiksher.kwik5.exporter/PluginData/kwik.json
+# Windows %APPDATA%\Adobe\UXP\PluginsStorage\PHSP\<ver>\<channel>\com.kwiksher.kwik5.exporter\PluginData\kwik.json
+```
+
+`<channel>` is `Developer` for a UDT load and `External` for a marketplace
+install. The panel prints the exact path once, on the first start, and
+`project.status` reports it as `data.config` — neither path is guessable, because
+both are keyed by host version.
+
+```json
+{
+  "version": 1,
+  "updatedAt": "2026-10-27T14:11:00.000Z",
+  "root": "/Users/me/GitHub/MyBook",
+  "psdFolder": "/Users/me/GitHub/MyBook/Photoshop/book01",
+  "book": "book01",
+  "bookFolder": "/Users/me/GitHub/MyBook/Solar2D/App/book01"
+}
+```
+
+**Writing it is optional and minimal.** Only `root` is needed — the other three
+are derived from it, and can be omitted:
+
+```json
+{ "root": "/Users/me/GitHub/MyBook" }
+```
+
+Relative paths are refused (they would resolve against Photoshop's working
+directory, not the project), a missing `version` is fine, unknown keys are
+preserved on write, and an unknown version still reads the fields it knows. A
+UTF-8 BOM is stripped before parsing — PowerShell 5.1 and Notepad both write one,
+and Windows machines are where this file is most likely to be created by hand.
+Do not confuse it with `kwikconfig.json`, which is the panel's per-psd-folder
+`{output, ignored}` file and lives next to the pages.
+
+**Both directions are live:**
+
+- the panel writes it on every start and after every command that moved the
+  session (so `project.open`, `psd.scan`, `book.select` survive a reload *and*
+  are visible to a process reading the file);
+- the panel re-reads it every 2 s. A different `root` restarts the client on that
+  project; the same root with different folders is a session update. Either way
+  the panel's own React state follows, so a process that writes the file first
+  leaves the user on a working panel — no picker, no reload.
+
+Precedence at startup is `kwik.json`, then the older `localStorage` memories
+(`kwik-exporter-root`, `persistent-project-folder`, `persistent-psd-folder`,
+`persistent-project-book-folder`), which are still written for older builds. A
+path in either that no longer exists falls through to the picker rather than
+being trusted into an entry that would throw on first use.
+
+**Which root wins after a reload.** `plugin.create()` resumes the remembered
+root; if the panel re-mounts, its own chosen folder takes over. That is
+deliberate: the picker is the user's selection and the panel must stay the source
+of truth for what it displays, so `project.open` moves the session rather than
+changing a preference. Keep the panel on the root you want to work on.
+
+**Mind the 300 ms budget.** From manifest v5, `panels.create`, `panels.show` and
+`panels.hide` have a 300 ms timeout, so the resume is fire-and-forget: never
+awaited inside a lifecycle hook.
+
+**Implemented today:** `ping`, `project.status`, `project.open`, `project.show`,
+`psd.scan`, `history.list`, `history.clear`, `simulator.load`, `validate.layers`,
+`safeArea.create`, `export.code`, `export.images`, `export.scenesIndex`,
+`export.selections`, `project.new`, `book.new`, `book.select`, `groups.list`,
+`groups.unmerge`, `groups.cancel` — run `project.open` first, which resolves the
+book and both folders from the project root.
+
+**All twenty act.** Three needed the panel's own code to cooperate: `newProjectHandler`
+and `newBookHandler` ended in an `alert("Done")`, a modal a command cannot dismiss,
+so they now take `{ notify: false }`; and `book.select` / `psd.scan` take a path
+instead of opening the panel's native picker, setting the working folders the way
+the panel's Open button and History tab do. The panel itself is unchanged — it
+still alerts, and still opens pickers.
+
+## PSD thumbnails in "Photoshop Files"
+
+Every row in the panel's file list carries a preview of the page it will export.
+The image comes from the first of these that exists, and the row draws a
+placeholder if none do:
+
+1. the thumbnail **embedded in the .psd** (image resource 1036 as JPEG, or the
+   legacy 1033 as BGR pixels) — free for any file Photoshop itself saved;
+2. `thumbnail.jpg`, then `thumbnail.png` **next to the page** (`p1.psd` → `p1/`),
+   which the book pipeline writes with `Scripts/psd_thumbnails.py`;
+3. `art/bg-large.png`, then `art/bg.png` in the same folder — the plates.
+
+Step 2 exists because a PSD written by `psd-tools` carries only an ICC profile: a
+generated book has no embedded thumbnails at all, so without it every row would be
+a placeholder.
+
+Two properties matter and are deliberate:
+
+* **No Photoshop round-trip.** Nothing is opened, so no document is created, no
+  `executeAsModal` is entered, and the user's unsaved work is never disturbed.
+* **One whole-file read per PSD, once.** UXP's `File.read` has no offset option,
+  so even the embedded thumbnail costs a full read (~20 MB here). Loads are
+  sequential and cached by `(path, size, mtime)`, so a re-render or a toast does
+  not re-read the list; an edit invalidates by mtime. Files over 128 MB are
+  skipped rather than allowed to stall the panel.
+
+Blobs are handed to the `<img>` through `URL.createObjectURL` (UXP's documented
+path for images), with a base64 data URL as the fallback; object URLs are revoked
+when a page is regenerated and when the plugin is destroyed.
+
+**Note the name.** The panel's per-psd-folder `kwikconfig.json` is a different
+file; this section is about the picture, not the config.
+
+## Protocol stub and tests
+
+The REST transport between the panel and `kwik5-CLI` (`kwik exporter …`) is
+specified in [`PROTOCOL.md`](./PROTOCOL.md). A stub implementing it with dummy
+data runs the contract offline — no Photoshop, no CLI:
+
+```bash
+bun run stub            # serves the HTTP API layer against a simulated mailbox
+bun run stub --mailbox /tmp/kwik-mb   # or drive a real outbox/inbox
+bun run test:exporter   # the panel's pure protocol logic (headless, bun test)
+```
+
+See [`dev/rest-stub/README.md`](./dev/rest-stub/README.md) for what is and is not
+portable to a real server.
+
+## Notes
+
+* `patches/react-uxp-spectrum+0.1.10.patch` is required (it adds the `autofocus`/
+  `style`/`multiple`/`key` props the vendored typings lack) and is applied by the
+  `postinstall` hook. `patches_backup/` is a stale manual backup.
+* `typings-25.0/` is currently unreferenced (`tsconfig.json` has it commented out
+  while `@types/photoshop` is a dependency) — one of the two should go.
+* `cc-ext-uxp-types/` is a vendored copy of `@adobe/cc-ext-uxp-types@7.3.1`.

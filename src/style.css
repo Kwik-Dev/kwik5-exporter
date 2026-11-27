@@ -184,3 +184,154 @@ sp-checkbox {
 sp-action-button {
   border-radius: 8px !important;
 }
+/* The file list itself.
+ *
+ * The panel is resizable (preferredDockedSize 340x516, up to 1640x816), so the
+ * list is sized in relative units: full width, and as tall as its content up to a
+ * share of the panel's height. It used to be an inline `width: 300px, height:
+ * min(rows * 46, 400)px`, which ignored the panel entirely — resizing left the
+ * scrollbar in the same place and the width short of the new edge.
+ */
+sp-menu.psd-files-menu {
+  /* Reaches into the panel body's 20px padding on the left, which is the largest
+     single indent in front of the row. `width` grows by the same amount so the
+     right edge (and the scrollbar) stay where they were.
+     This works on the menu itself — a light-DOM element — unlike the same trick on
+     the rows, which the item's label box clipped. */
+  margin-left: -12px;
+  width: calc(100% + 12px);
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+/* Live page filter
+ *
+ * The field lives in the "Photoshop Files" button group, next to Open (App.tsx),
+ * and takes whatever width the Open button leaves. The count and the empty message
+ * are drawn by DroppableTable, under the folder heading and in the list itself.
+ */
+.button-group sp-textfield.psd-filter-field,
+sp-textfield.psd-filter-field {
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+
+.psd-filter-count {
+  display: block;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+/* The folder path above the list is also a control: clicking it opens the book's
+ * kwikconfig.json in VS Code. Only the affordance is added here — the heading
+ * keeps its Spectrum typography. */
+.psd-path {
+  /* inline-block: only the path text is a target, not the whole row */
+  display: inline-block;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.psd-path:hover {
+  opacity: 0.75;
+}
+
+.psd-filter-empty {
+  display: block;
+  padding: 8px 4px;
+  opacity: 0.75;
+}
+
+/* PSD rows in "Photoshop Files" (DraggableItem)
+ *
+ * The rows are sp-menu-items: that is what gives a selected row its checkmark and
+ * the panel its Spectrum text colour. Their only styling job here is to be tall
+ * enough for the preview and to lay the index / thumbnail / name out in one flex
+ * line.
+ *
+ * The item's leading gutter is inside a shadow root and cannot be moved from this
+ * file — a negative margin on the slotted content is clipped by the item's own
+ * label box. That was tried and reverted; do not re-attempt it, or the checkmark
+ * goes with it.
+ */
+sp-menu-item.psd-row {
+  /* min-height, not height: the Spectrum item may set either, and a picture that
+     is clipped to 32px would be worse than a taller row. `.psd-row-inner` carries
+     the height so the row grows with its content in both cases. */
+  min-height: 46px;
+}
+
+.psd-row-inner {
+  display: flex;
+  align-items: center;
+  /* gap sets the baseline rhythm; the index and name add a little of their own
+     so the thumbnail sits between two slightly wider gaps instead of butting up
+     against both neighbours. */
+  gap: 10px;
+  height: 38px;
+  /* No left padding: every pixel here is multiplied by every row. */
+  padding: 0 2px 0 0;
+  /* The space either side of the thumbnail. `gap` alone is too tight next to a
+     picture, and raising it would move all three cells; this is added to the
+     index and the name instead, so number→picture and picture→filename stay
+     equal and adjusting one place adjusts both. */
+  --psd-thumb-gutter: 12px;
+}
+
+.psd-thumb-slot {
+  flex: 0 0 auto;
+  width: 56px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(128, 128, 128, 0.22);
+}
+
+.psd-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  display: block;
+}
+
+/* Shown until the preview is read, and for a PSD that has none embedded. */
+.psd-thumb--empty {
+  width: 100%;
+  height: 100%;
+  background:
+    linear-gradient(45deg, transparent 48%, rgba(128, 128, 128, 0.45) 49%, rgba(128, 128, 128, 0.45) 51%, transparent 52%),
+    rgba(128, 128, 128, 0.12);
+}
+
+/* Index first: the list order is the page order, and a stable left gutter keeps
+   the thumbnails aligned when the numbers grow from one digit to two.
+   Top-aligned, not centred: the row is as tall as a thumbnail, and a number
+   sitting on its top edge reads as the row's label rather than as a caption
+   floating in the middle of the picture. `line-height: 1` keeps the glyph top
+   level with the thumbnail's, instead of with the line box's.
+   Left-aligned inside the gutter: right-aligned digits put a "1" ~10px further
+   right than a "10", which was most of the indent before the number. The gutter
+   is a fixed flex-basis, so the thumbnails stay in one column either way. */
+.psd-row-index {
+  flex: 0 0 20px;
+  align-self: flex-start;
+  line-height: 1;
+  padding-top: 2px;
+  text-align: left;
+  margin-right: var(--psd-thumb-gutter);
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.psd-row-name {
+  flex: 1 1 auto;
+  margin-left: var(--psd-thumb-gutter);
+  padding-left: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
