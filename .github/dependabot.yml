@@ -1,0 +1,38 @@
+# Dependabot, configured rather than defaulted.
+#
+# The default behaviour was already failing: this repository had **no** config, so
+# GitHub's automatic security updates walked every manifest and died on
+# `src/tests/jest-lite/package.json` with `dependency_file_not_supported` — a stray
+# copy of the jest-lite package's README and manifest, referenced by nothing, whose
+# `webpack-dev-server` devDependency has no lockfile to resolve against. The stray
+# copy is gone; this file says which manifests are real.
+#
+# The lockfile is `bun.lock`. Dependabot's npm ecosystem reads `package.json` and
+# understands bun lockfiles for the resolution it reports; a bump that touches only
+# `package.json` still needs `bun install` locally before it merges, which is why the
+# PR template asks for the build.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      # One PR for the noise, individual PRs for the majors: a webpack or React bump
+      # is a build change, not a version bump.
+      minor-and-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "deps"
+    labels: ["dependencies"]
+
+  # The workflows pin actions/checkout, setup-bun and goreleaser by tag.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    commit-message:
+      prefix: "ci"
+    labels: ["dependencies"]
