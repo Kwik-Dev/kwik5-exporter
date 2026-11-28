@@ -1,0 +1,184 @@
+name: Release exporter
+
+# One producer per release channel (docs/ci-and-deploy.md §9.3 and §9.9 in
+# Kwik-Dev/kwik5-siteground): **this repository** builds and publishes
+# `com.kwiksher.kwik5.exporter_PS.ccx`, and the asset name is a contract —
+# `kwik`'s exporter channel resolves exactly that file from
+# `/releases/latest/download/`, with the template's release kept as the legacy
+# fallback for one release.
+#
+# Before this workflow the panel had no producer here at all: the template's
+# release job zipped whatever `UXP/kwik-exporter/` it happened to contain, pushed
+# in by a legacy workflow with a PAT. The stage release for `cloud-sandbox`
+# (2026-11-28) shipped with **no artifact** for that reason.
+#
+# The base project inside the `.ccx` is cut from `kwik5-project-template` at a
+# **commit**, not a branch — the same rule `kwik5-plugin`'s release applies to
+# `kwik5-plugin_build`: a change to the template's `Solar2D/` or `Photoshop/` tree
+# cannot alter this artifact without a commit here saying so. Bumping it is the
+# `TEMPLATE_REF` line and nothing else.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "tag to publish (must already exist, e.g. v1.0.0)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CCX: com.kwiksher.kwik5.exporter_PS.ccx
+  PLUGIN_ID: com.kwiksher.kwik5
+  TEMPLATE_REF: a7a8df5d0d41b0a4a281f833c608ae8ae91748d2
+
+concurrency:
+  group: release-exporter-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: build and publish the .ccx
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      # `v1.0.0-stage.1` is the shape the CLI's channel matches (`^v<digit>`).
+      # The manifest gets `major.minor.patch` only: UXP wants three numbers, and a
+      # pre-release suffix there is not a version it accepts. The full tag is kept
+      # in `version.txt` inside the archive, so "which build is installed" is
+      # answerable from the installed folder.
+      - name: resolve the tag
+        id: tag
+        run: |
+          set -eu
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          case "$tag" in
+            v[0-9]*) ;;
+            *) echo "::error::'$tag' is not a v<version> tag (the exporter channel resolves ^v<digit>)"; exit 1 ;;
+          esac
+          version="${tag#v}"
+          case "$version" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "manifest_version=${version%%-*}" >> "$GITHUB_OUTPUT"
+
+      - name: checkout the template (base-proj source)
+        uses: actions/checkout@v4
+        with:
+          repository: Kwik-Dev/kwik5-project-template
+          ref: ${{ env.TEMPLATE_REF }}
+          path: .template
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # `bun run postinstall` explicitly: `patches/react-uxp-spectrum+0.1.10.patch`
+      # is load-bearing (it adds the props the vendored Adobe typings lack, and the
+      # build does not compile without it), and whether bun runs a root
+      # `postinstall` is a policy detail of the bun version, not a build contract.
+      - name: install
+        run: |
+          set -eu
+          bun install --frozen-lockfile
+          bun run postinstall
+
+      - name: materialise plugin/kwik/base-proj
+        env:
+          KWIK5_TEMPLATE_DIR: ${{ github.workspace }}/.template
+          KWIK5_TEMPLATE_SOLAR2D: ${{ github.workspace }}/.template/Solar2D
+        run: |
+          set -eu
+          bash copy_photoshop.sh
+          bash copy_solar2d.sh
+          node scripts/check-base-proj.mjs
+
+      - name: test
+        run: bun run test:exporter
+
+      - name: build the panel
+        run: bun run prod
+
+      - name: stamp the manifest
+        run: |
+          set -eu
+          jq --arg v "${{ steps.tag.outputs.manifest_version }}" '.version = $v' \
+            dist/manifest.json > dist/manifest.json.new
+          mv dist/manifest.json.new dist/manifest.json
+          printf 'version=%s\ntag=%s\n' \
+            "${{ steps.tag.outputs.version }}" "${{ steps.tag.outputs.tag }}" > dist/version.txt
+          jq -r '"manifest: \(.id) \(.version)"' dist/manifest.json
+
+      - name: package the .ccx
+        run: |
+          set -eu
+          mkdir -p out
+          cp -R dist "out/${PLUGIN_ID}"
+          ( cd out && zip -r -X -q "$CCX" "$PLUGIN_ID" )
+          du -h "out/$CCX"
+          sha256sum "out/$CCX" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The failures this catches are the ones that install and then misbehave: a
+      # manifest whose id is not the plugin id, a version that does not match the
+      # tag, or a `base-proj` that is present but empty — which is what a missing
+      # `copy_solar2d.sh` source produces, silently, without this step.
+      - name: verify the archive
+        run: |
+          set -eu
+          ccx="out/$CCX"
+          id=$(unzip -p "$ccx" "$PLUGIN_ID/manifest.json" | jq -r .id)
+          ver=$(unzip -p "$ccx" "$PLUGIN_ID/manifest.json" | jq -r .version)
+          [ "$id" = "com.kwiksher.kwik5.exporter" ] || { echo "::error::manifest id is '$id'"; exit 1; }
+          [ "$ver" = "${{ steps.tag.outputs.manifest_version }}" ] || { echo "::error::manifest version '$ver' is not the tag's"; exit 1; }
+          unzip -l "$ccx" | awk '{print $4}' > entries.txt
+          for p in "$PLUGIN_ID/main.js" \
+                   "$PLUGIN_ID/version.txt" \
+                   "$PLUGIN_ID/kwik/base-proj/update_kwik.sh" \
+                   "$PLUGIN_ID/kwik/base-proj/Solar2D/main.lua" \
+                   "$PLUGIN_ID/kwik/base-proj/Photoshop/book" \
+                   "$PLUGIN_ID/kwik/base-proj/Solar2D/lua_modules/kwiksher/resources/template"; do
+            grep -q "^$p" entries.txt || { echo "::error::$p is missing from the archive"; exit 1; }
+          done
+          n=$(wc -l < entries.txt)
+          [ "$n" -ge 700 ] || { echo "::error::the archive holds only $n entries"; exit 1; }
+          echo "verified: $id $ver, $n entries" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A pre-release tag must produce a pre-release release: `kwik`'s resolver
+      # skips pre-releases when it asks for "the latest", so a stable-flagged stage
+      # build is offered to every user as the version to install.
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="${{ steps.tag.outputs.tag }}"
+          ccx="out/$CCX"
+          sha=$(sha256sum "$ccx" | cut -d' ' -f1)
+          {
+            echo "### exporter $tag"
+            echo
+            echo "- asset: \`$CCX\` ($(du -h "$ccx" | cut -f1))"
+            echo "- sha256: \`$sha\`"
+            echo "- manifest version: \`${{ steps.tag.outputs.manifest_version }}\`"
+            echo "- pre-release: \`${{ steps.tag.outputs.prerelease }}\`"
+            echo "- base-proj from \`kwik5-project-template@${{ env.TEMPLATE_REF }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$ccx" --clobber
+          else
+            args=""
+            [ "${{ steps.tag.outputs.prerelease }}" = "true" ] && args="--prerelease"
+            gh release create "$tag" "$ccx" --title "$tag" --generate-notes $args
+          fi
