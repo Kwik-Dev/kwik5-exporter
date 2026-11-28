@@ -220,3 +220,33 @@ Vendored, with their own licence files kept in place:
 
 * `typings-25.0/` — Adobe XD typings, MIT (`typings-25.0/LICENSE`).
 * `cc-ext-uxp-types/` — `@adobe/cc-ext-uxp-types@7.3.1`, Apache-2.0 (`cc-ext-uxp-types/LICENSE`).
+
+## Documentation
+
+The manual is [`Kwik-Dev/kwik5-document`](https://github.com/Kwik-Dev/kwik5-document) — install, the
+first book, the layer rules, troubleshooting. `PROTOCOL.md` is the wire contract between this panel
+and the CLI: a mailbox under `<project>/.kwik/exporter/` plus a heartbeat, so no socket and no
+`network.domains` permission.
+
+## Build and test
+
+```bash
+bun install            # postinstall runs patch-package against the vendored Adobe typings
+bun run build          # → dist/  (the panel)
+bun run test:exporter  # the exporter test suite
+```
+
+Node is not required; the project builds and tests with [bun](https://bun.sh). A real round trip needs
+Photoshop plus the [UXP Developer Tool](https://developer.adobe.com/photoshop/uxp/) — CI cannot do
+that part, and the PR says so when it could not be checked.
+
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+Questions about *using* Kwik belong in the manual: https://github.com/Kwik-Dev/kwik5-document. A vulnerability goes
+to [`SECURITY.md`](SECURITY.md), never to a public issue.
+
+## Licence
+
+MIT — see [`LICENSE`](LICENSE). Everything the customer runs is free and open source (D2). The paid
+product is **Kwik Cloud**: GPU time and the credit ledger, the one part a laptop cannot fake (D3).
