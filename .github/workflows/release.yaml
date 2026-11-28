@@ -86,9 +86,15 @@ jobs:
           ref: ${{ env.TEMPLATE_REF }}
           path: .template
 
+      # Pinned to the bun that wrote `bun.lock`, not `latest`. `--frozen-lockfile`
+      # validates the lockfile's own metadata — including how it records the
+      # `overrides` above — and bun 1.4.5 refused a lockfile written by 1.3.14 with
+      # "overrides in package.json changed since bun.lock was saved", which is a fact
+      # about the writer, not about the overrides. Bumping bun is its own change: bump
+      # it here and regenerate the lock in the same commit.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: "1.3.14"
 
       # `bun run postinstall` explicitly: `patches/react-uxp-spectrum+0.1.10.patch`
       # is load-bearing (it adds the props the vendored Adobe typings lack, and the
