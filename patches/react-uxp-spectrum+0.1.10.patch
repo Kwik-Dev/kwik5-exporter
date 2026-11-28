@@ -15,11 +15,12 @@ diff --git a/node_modules/react-uxp-spectrum/dist/Menu.d.ts b/node_modules/react
 index 60a8200..f84076b 100644
 --- a/node_modules/react-uxp-spectrum/dist/Menu.d.ts
 +++ b/node_modules/react-uxp-spectrum/dist/Menu.d.ts
-@@ -23,6 +23,7 @@ declare global {
+@@ -23,6 +23,8 @@ declare global {
                  class?: string;
                  slot?: Spectrum.MenuSlot;
                  selectedIndex?: number;
 +                multiple?:any;
++                style?:any;
              };
          }
      }
