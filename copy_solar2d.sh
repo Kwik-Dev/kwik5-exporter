@@ -35,6 +35,11 @@ cp -rf "$src/App/bookstore.lua" "$dst/App"
 cp -rf "$src/App/uiHandler.lua" "$dst/App"
 cp -f "$src/kwikEditorLandscape.lua" "$dst"
 cp -rf "$src/custom" "$dst"
+# Project-side components at the Solar2D root (currently the In-App Purchase store:
+# components/store/{model,IAP,view}.lua, which `require("components.store.IAP")` resolves
+# through the resource directory). kwik4 kept them here too. Without this line a project
+# created from the exporter's base-proj could not run Buy Product.
+cp -rf "$src/components" "$dst"
 cp -rf "$src/en.lproj" "$dst"
 cp -rf "$src/Images.xcassets" "$dst"
 cp -f "$src/build.settings" "$dst"
